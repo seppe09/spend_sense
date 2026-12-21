@@ -1,7 +1,17 @@
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+MAX_AMOUNT_ABS = Decimal("10000000000")  # fits DecimalField(max_digits=12, decimal_places=2)
+
+
+def _validate_finite_decimal(value: Decimal) -> Decimal:
+    if not value.is_finite():
+        raise ValueError("Amount must be a finite number.")
+    if abs(value) >= MAX_AMOUNT_ABS:
+        raise ValueError("Amount exceeds supported maximum.")
+    return value.quantize(Decimal("0.01"))
 
 
 class ExtractedItem(BaseModel):
@@ -14,6 +24,11 @@ class ExtractedItem(BaseModel):
         min_length=1,
         description="Suggested spending category name",
     )
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount(cls, value: Decimal) -> Decimal:
+        return _validate_finite_decimal(value)
 
 
 class ReceiptExtractionSchema(BaseModel):
@@ -32,6 +47,19 @@ class ReceiptExtractionSchema(BaseModel):
         default_factory=list,
         description="Extracted receipt line items",
     )
+
+    @field_validator("total_amount")
+    @classmethod
+    def check_total_amount(cls, value: Decimal) -> Decimal:
+        return _validate_finite_decimal(value)
+
+    @field_validator("currency")
+    @classmethod
+    def check_currency(cls, value: str) -> str:
+        cleaned = value.strip().upper()
+        if len(cleaned) != 3 or not cleaned.isalpha():
+            raise ValueError("Currency must be a 3-letter ISO 4217 code.")
+        return cleaned
 
 
 class TransactionCategoryAssignment(BaseModel):

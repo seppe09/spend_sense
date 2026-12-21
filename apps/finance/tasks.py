@@ -2,7 +2,8 @@ import json
 import logging
 
 from celery import shared_task
-from django.db import transaction
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
 from .llm import (
     call_chat_completions,
@@ -67,18 +68,18 @@ def process_receipt_image(receipt_id: str) -> str:
     """Extract receipt metadata and line items via multimodal LLM and persist atomically."""
     try:
         receipt = Receipt.objects.select_related("user").get(pk=receipt_id)
-    except Receipt.DoesNotExist:
-        logger.warning("Receipt %s does not exist; skipping extraction.", receipt_id)
+    except (Receipt.DoesNotExist, ValidationError, ValueError):
+        logger.warning("Receipt %s does not exist or is invalid; skipping extraction.", receipt_id)
         return "MISSING"
 
     try:
         parsed, raw_payload = extract_receipt_data(receipt)
 
         with transaction.atomic():
-            receipt.merchant_name = parsed.merchant_name
+            receipt.merchant_name = parsed.merchant_name.strip()[:255]
             receipt.transaction_date = parsed.transaction_date
             receipt.total_amount = parsed.total_amount
-            receipt.currency = parsed.currency.upper()
+            receipt.currency = parsed.currency.upper()[:3]
             receipt.raw_ai_payload = raw_payload
             receipt.status = Receipt.Status.PROCESSED
             receipt.save(
@@ -102,14 +103,21 @@ def process_receipt_image(receipt_id: str) -> str:
             items = parsed.items
             if items:
                 for item in items:
-                    cat_name = item.suggested_category.strip() or "Uncategorized"
+                    cat_name = (item.suggested_category.strip() or "Uncategorized")[:100]
                     cat_key = cat_name.lower()
                     category = existing_categories.get(cat_key)
                     if category is None:
-                        category = Category.objects.create(
-                            user=receipt.user,
-                            name=cat_name,
-                        )
+                        try:
+                            with transaction.atomic():
+                                category = Category.objects.create(
+                                    user=receipt.user,
+                                    name=cat_name,
+                                )
+                        except IntegrityError:
+                            category = Category.objects.get(
+                                user=receipt.user,
+                                name__iexact=cat_name,
+                            )
                         existing_categories[cat_key] = category
 
                     new_transactions.append(
@@ -117,7 +125,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             user=receipt.user,
                             receipt=receipt,
                             category=category,
-                            description=item.description,
+                            description=item.description.strip()[:255] or "Item",
                             amount=item.amount,
                             transaction_date=parsed.transaction_date,
                             is_verified=False,
@@ -130,7 +138,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         user=receipt.user,
                         receipt=receipt,
                         category=None,
-                        description=parsed.merchant_name,
+                        description=receipt.merchant_name or "Receipt",
                         amount=parsed.total_amount,
                         transaction_date=parsed.transaction_date,
                         is_verified=False,

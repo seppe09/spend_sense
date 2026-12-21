@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import Lower
 
 
 class Category(models.Model):
@@ -24,6 +25,13 @@ class Category(models.Model):
         verbose_name_plural = "categories"
         unique_together = ("user", "name")
         ordering = ("name",)
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                "user",
+                name="unique_user_category_name_ci",
+            )
+        ]
 
     def __str__(self) -> str:
         return self.name
