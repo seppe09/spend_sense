@@ -89,7 +89,7 @@ class CategoryForm(forms.ModelForm):
         if not name:
             raise forms.ValidationError("Category name is required.")
         if self.user is not None:
-            qs = Category.objects.filter(user=self.user, name=name)
+            qs = Category.objects.filter(user=self.user, name__iexact=name)
             if self.instance.pk:
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():

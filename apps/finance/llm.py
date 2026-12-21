@@ -26,6 +26,7 @@ def _make_strict_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
         if isinstance(node, dict):
             if node.get("type") == "object" and "properties" in node:
                 node.setdefault("additionalProperties", False)
+                node["required"] = list(node["properties"].keys())
             for value in node.values():
                 _disallow_extra(value)
         elif isinstance(node, list):

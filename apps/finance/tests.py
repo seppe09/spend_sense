@@ -20,7 +20,11 @@ from apps.finance.agent_tools import (
     get_spending_by_category,
 )
 from apps.finance.csv_import import _parse_amount
-from apps.finance.llm import call_chat_completions, encode_image_as_data_uri
+from apps.finance.llm import (
+    _make_strict_schema,
+    call_chat_completions,
+    encode_image_as_data_uri,
+)
 from apps.finance.models import Category, Receipt, Transaction
 from apps.finance.schemas import ReceiptExtractionSchema
 from apps.finance.tasks import categorize_transactions_batch, process_receipt_image
@@ -645,3 +649,48 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertEqual(carol.email, "carol@example.com")
         self.assertEqual(carol.default_currency, "EUR")
         self.assertEqual(int(self.client.session["_auth_user_id"]), carol.id)
+
+    def test_final_edge_case_fixes(self):
+        # 1. OpenAI strict JSON schema requires every property on all object nodes
+        schema = _make_strict_schema(ReceiptExtractionSchema)
+
+        def _assert_all_required(node):
+            if isinstance(node, dict):
+                if node.get("type") == "object" and "properties" in node:
+                    self.assertEqual(
+                        set(node.get("required", [])),
+                        set(node["properties"].keys()),
+                    )
+                    self.assertFalse(node.get("additionalProperties", True))
+                for val in node.values():
+                    _assert_all_required(val)
+            elif isinstance(node, list):
+                for item in node:
+                    _assert_all_required(item)
+
+        _assert_all_required(schema)
+
+        # 2. Invalid date query params on /transactions/ return HTTP 200 without crashing
+        self.client.force_login(self.alice)
+        resp = self.client.get(
+            reverse("finance:transaction_list"),
+            {"start_date": "not-a-date", "end_date": "2026-99-99"},
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        # 3. Case-insensitive category uniqueness prevents "dining" when "Dining" exists
+        dup_resp = self.client.post(
+            reverse("finance:category_create"),
+            {"name": "dining", "monthly_budget": "100.00"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(dup_resp.status_code, 422)
+        self.assertContains(
+            dup_resp,
+            "You already have a category with this name.",
+            status_code=422,
+        )
+        self.assertEqual(
+            Category.objects.filter(user=self.alice, name__iexact="dining").count(),
+            1,
+        )

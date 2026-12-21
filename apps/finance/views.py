@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
@@ -183,9 +185,15 @@ def transaction_list(request):
     elif category_param.isdigit():
         qs = qs.filter(category_id=int(category_param), category__user=request.user)
     if start_date:
-        qs = qs.filter(transaction_date__gte=start_date)
+        try:
+            qs = qs.filter(transaction_date__gte=date.fromisoformat(start_date))
+        except ValueError:
+            pass
     if end_date:
-        qs = qs.filter(transaction_date__lte=end_date)
+        try:
+            qs = qs.filter(transaction_date__lte=date.fromisoformat(end_date))
+        except ValueError:
+            pass
     if status_param == "verified":
         qs = qs.filter(is_verified=True)
     elif status_param == "unverified":
