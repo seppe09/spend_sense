@@ -1,12 +1,15 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .assistant import run_budget_assistant
 from .csv_import import CSVImportError, chunk_ids, parse_and_import_csv
-from .forms import CSVUploadForm, ReceiptUploadForm, TransactionEditForm
+from .forms import CategoryForm, CSVUploadForm, ReceiptUploadForm, TransactionEditForm
 from .models import Category, Receipt, Transaction
 from .tasks import categorize_transactions_batch, process_receipt_image
 
@@ -35,8 +38,14 @@ def _receipt_detail_context(user, receipt: Receipt) -> dict:
 
 @login_required
 def receipt_list(request):
-    receipts = Receipt.objects.filter(user=request.user).order_by("-created_at")
-    return render(request, "finance/receipt_list.html", {"receipts": receipts})
+    qs = Receipt.objects.filter(user=request.user).order_by("-created_at")
+    paginator = Paginator(qs, 20)
+    page_obj = paginator.get_page(request.GET.get("page"))
+    return render(
+        request,
+        "finance/receipt_list.html",
+        {"receipts": page_obj, "page_obj": page_obj},
+    )
 
 
 @login_required
@@ -50,7 +59,8 @@ def receipt_upload(request):
             receipt.currency = request.user.default_currency
             receipt.status = Receipt.Status.PENDING
             receipt.save()
-            process_receipt_image.delay(str(receipt.id))
+            receipt_id = str(receipt.id)
+            transaction.on_commit(lambda rid=receipt_id: process_receipt_image.delay(rid))
             messages.success(
                 request,
                 "Receipt uploaded and queued for AI extraction.",
@@ -69,6 +79,7 @@ def receipt_detail(request, receipt_id):
     )
     context = _receipt_detail_context(request.user, receipt)
     if _is_htmx(request) and request.GET.get("partial") == "status":
+        context["is_polling"] = True
         return render(request, "finance/partials/receipt_review_panel.html", context)
     return render(request, "finance/receipt_detail.html", context)
 
@@ -80,6 +91,9 @@ def transaction_edit(request, tx_id):
         Transaction.objects.filter(user=request.user).select_related("category", "receipt"),
         pk=tx_id,
     )
+    list_context = (request.GET.get("context") or request.POST.get("context")) == "list"
+    row_ctx = {"tx": tx, "show_meta": list_context}
+
     if request.method == "POST":
         form = TransactionEditForm(request.POST, instance=tx, user=request.user)
         if form.is_valid():
@@ -90,27 +104,29 @@ def transaction_edit(request, tx_id):
                 return render(
                     request,
                     "finance/partials/transaction_row.html",
-                    {"tx": updated},
+                    {"tx": updated, "show_meta": list_context},
                 )
+            if list_context:
+                return redirect("finance:transaction_list")
             if tx.receipt_id:
                 return redirect("finance:receipt_detail", receipt_id=tx.receipt_id)
-            return redirect("finance:receipt_list")
+            return redirect("finance:transaction_list")
         # Invalid POST: re-render inline edit form with errors
         return render(
             request,
             "finance/partials/transaction_edit_row.html",
-            {"tx": tx, "form": form},
+            {"tx": tx, "form": form, "show_meta": list_context},
             status=422 if _is_htmx(request) else 200,
         )
 
     if request.GET.get("cancel") == "1" and _is_htmx(request):
-        return render(request, "finance/partials/transaction_row.html", {"tx": tx})
+        return render(request, "finance/partials/transaction_row.html", row_ctx)
 
     form = TransactionEditForm(instance=tx, user=request.user)
     return render(
         request,
         "finance/partials/transaction_edit_row.html",
-        {"tx": tx, "form": form},
+        {"tx": tx, "form": form, "show_meta": list_context},
     )
 
 
@@ -121,24 +137,190 @@ def transaction_delete(request, tx_id):
         Transaction.objects.filter(user=request.user),
         pk=tx_id,
     )
+    list_context = (request.GET.get("context") or request.POST.get("context")) == "list"
     receipt_id = tx.receipt_id
     tx.delete()
     if _is_htmx(request):
-        if receipt_id:
-            receipt = get_object_or_404(
-                Receipt.objects.filter(user=request.user),
-                pk=receipt_id,
-            )
-            context = _receipt_detail_context(request.user, receipt)
-            return render(
-                request,
-                "finance/partials/transaction_table.html",
-                context,
-            )
-        return HttpResponse("")
+        if list_context or not receipt_id:
+            return HttpResponse("")
+        receipt = get_object_or_404(
+            Receipt.objects.filter(user=request.user),
+            pk=receipt_id,
+        )
+        context = _receipt_detail_context(request.user, receipt)
+        return render(
+            request,
+            "finance/partials/transaction_table.html",
+            context,
+        )
+    if list_context:
+        return redirect("finance:transaction_list")
     if receipt_id:
         return redirect("finance:receipt_detail", receipt_id=receipt_id)
-    return redirect("finance:receipt_list")
+    return redirect("finance:transaction_list")
+
+
+@login_required
+def transaction_list(request):
+    qs = (
+        Transaction.objects.filter(user=request.user)
+        .select_related("category", "receipt")
+        .order_by("-transaction_date", "-created_at")
+    )
+
+    q = (request.GET.get("q") or "").strip()
+    category_param = (request.GET.get("category") or "").strip()
+    start_date = (request.GET.get("start_date") or "").strip()
+    end_date = (request.GET.get("end_date") or "").strip()
+    status_param = (request.GET.get("status") or "").strip()
+
+    if q:
+        qs = qs.filter(
+            Q(description__icontains=q) | Q(receipt__merchant_name__icontains=q)
+        )
+    if category_param == "uncategorized":
+        qs = qs.filter(category__isnull=True)
+    elif category_param.isdigit():
+        qs = qs.filter(category_id=int(category_param), category__user=request.user)
+    if start_date:
+        qs = qs.filter(transaction_date__gte=start_date)
+    if end_date:
+        qs = qs.filter(transaction_date__lte=end_date)
+    if status_param == "verified":
+        qs = qs.filter(is_verified=True)
+    elif status_param == "unverified":
+        qs = qs.filter(is_verified=False)
+
+    paginator = Paginator(qs, 25)
+    page_obj = paginator.get_page(request.GET.get("page"))
+
+    query_params = request.GET.copy()
+    query_params.pop("page", None)
+
+    return render(
+        request,
+        "finance/transaction_list.html",
+        {
+            "transactions": page_obj,
+            "page_obj": page_obj,
+            "categories": Category.objects.filter(user=request.user),
+            "filters": {
+                "q": q,
+                "category": category_param,
+                "start_date": start_date,
+                "end_date": end_date,
+                "status": status_param,
+            },
+            "querystring": query_params.urlencode(),
+        },
+    )
+
+
+def _category_table_context(user) -> dict:
+    return {"categories": Category.objects.filter(user=user).order_by("name")}
+
+
+@login_required
+def category_list(request):
+    return render(
+        request,
+        "finance/category_list.html",
+        {
+            **_category_table_context(request.user),
+            "form": CategoryForm(user=request.user),
+        },
+    )
+
+
+@login_required
+@require_POST
+def category_create(request):
+    form = CategoryForm(request.POST, user=request.user)
+    if form.is_valid():
+        category = form.save(commit=False)
+        category.user = request.user
+        category.save()
+        if _is_htmx(request):
+            return render(
+                request,
+                "finance/partials/category_table.html",
+                _category_table_context(request.user),
+            )
+        messages.success(request, f"Category '{category.name}' created.")
+        return redirect("finance:category_list")
+
+    if _is_htmx(request):
+        return render(
+            request,
+            "finance/partials/category_table.html",
+            {**_category_table_context(request.user), "create_error": form.errors},
+            status=422,
+        )
+    return render(
+        request,
+        "finance/category_list.html",
+        {**_category_table_context(request.user), "form": form},
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def category_edit(request, category_id):
+    category = get_object_or_404(
+        Category.objects.filter(user=request.user),
+        pk=category_id,
+    )
+    if request.method == "POST":
+        form = CategoryForm(request.POST, instance=category, user=request.user)
+        if form.is_valid():
+            updated = form.save(commit=False)
+            updated.user = request.user
+            updated.save()
+            if _is_htmx(request):
+                return render(
+                    request,
+                    "finance/partials/category_row.html",
+                    {"category": updated},
+                )
+            return redirect("finance:category_list")
+        return render(
+            request,
+            "finance/partials/category_edit_row.html",
+            {"category": category, "form": form},
+            status=422 if _is_htmx(request) else 200,
+        )
+
+    if request.GET.get("cancel") == "1" and _is_htmx(request):
+        return render(
+            request,
+            "finance/partials/category_row.html",
+            {"category": category},
+        )
+
+    form = CategoryForm(instance=category, user=request.user)
+    return render(
+        request,
+        "finance/partials/category_edit_row.html",
+        {"category": category, "form": form},
+    )
+
+
+@login_required
+@require_http_methods(["DELETE", "POST"])
+def category_delete(request, category_id):
+    category = get_object_or_404(
+        Category.objects.filter(user=request.user),
+        pk=category_id,
+    )
+    category.delete()
+    if _is_htmx(request):
+        return render(
+            request,
+            "finance/partials/category_table.html",
+            _category_table_context(request.user),
+        )
+    messages.success(request, "Category deleted.")
+    return redirect("finance:category_list")
 
 
 @login_required
@@ -166,16 +348,24 @@ def csv_import(request):
         form = CSVUploadForm(request.POST, request.FILES)
         if form.is_valid():
             try:
-                result = parse_and_import_csv(request.user, form.cleaned_data["file"])
+                result = parse_and_import_csv(
+                    request.user,
+                    form.cleaned_data["file"],
+                    expenses_negative=form.cleaned_data["expenses_negative"],
+                )
             except CSVImportError as exc:
                 form.add_error("file", str(exc))
             else:
                 batches = chunk_ids(result.imported_ids)
+                user_id = request.user.id
                 for batch in batches:
-                    categorize_transactions_batch.delay(request.user.id, batch)
+                    transaction.on_commit(
+                        lambda uid=user_id, b=batch: categorize_transactions_batch.delay(uid, b)
+                    )
                 summary = {
                     "rows_imported": result.rows_imported,
                     "duplicates_skipped": result.duplicates_skipped,
+                    "income_skipped": result.income_skipped,
                     "rows_queued": result.rows_queued,
                     "batches_queued": len(batches),
                     "errors": result.errors,

@@ -1,0 +1,26 @@
+<div id="category-table">
+  {% if create_error %}
+    <div style="color:var(--danger); font-size:0.85rem; margin-bottom:0.75rem;">
+      {% for field, errs in create_error.items %}{{ errs|join:", " }} {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if categories %}
+    <table>
+      <thead>
+        <tr>
+          <th>Category</th>
+          <th class="num">Monthly Budget</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for category in categories %}
+          {% include "finance/partials/category_row.html" with category=category %}
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted" style="margin:0;">No categories yet. Add one above to track monthly budgets and improve CSV categorization.</p>
+  {% endif %}
+</div>

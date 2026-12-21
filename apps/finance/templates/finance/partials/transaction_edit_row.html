@@ -1,10 +1,25 @@
 <tr id="tx-row-{{ tx.id }}">
+  {% if show_meta %}
+    <td style="white-space:nowrap;">{{ tx.transaction_date|date:"Y-m-d" }}</td>
+  {% endif %}
   <td>
+    {% if show_meta %}<input type="hidden" name="context" value="list">{% endif %}
     {{ form.description }}
     {% if form.description.errors %}
       <div style="color:var(--danger); font-size:0.78rem;">{{ form.description.errors|join:", " }}</div>
     {% endif %}
   </td>
+  {% if show_meta %}
+    <td class="muted" style="white-space:nowrap;">
+      {% if tx.receipt_id %}
+        <a href="{% url 'finance:receipt_detail' tx.receipt_id %}">{{ tx.receipt.merchant_name|default:"Receipt" }}</a>
+      {% elif tx.import_hash %}
+        CSV
+      {% else %}
+        Manual
+      {% endif %}
+    </td>
+  {% endif %}
   <td>
     {{ form.category }}
     {% if form.category.errors %}
@@ -28,7 +43,7 @@
     <button
       type="button"
       class="btn btn-sm btn-primary"
-      hx-post="{% url 'finance:transaction_edit' tx.id %}"
+      hx-post="{% url 'finance:transaction_edit' tx.id %}{% if show_meta %}?context=list{% endif %}"
       hx-include="closest tr"
       hx-target="#tx-row-{{ tx.id }}"
       hx-swap="outerHTML"
@@ -36,7 +51,7 @@
     <button
       type="button"
       class="btn btn-sm"
-      hx-get="{% url 'finance:transaction_edit' tx.id %}?cancel=1"
+      hx-get="{% url 'finance:transaction_edit' tx.id %}?cancel=1{% if show_meta %}&context=list{% endif %}"
       hx-target="#tx-row-{{ tx.id }}"
       hx-swap="outerHTML"
     >Cancel</button>

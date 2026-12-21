@@ -1,0 +1,27 @@
+<tr id="cat-row-{{ category.id }}">
+  <td>{{ category.name }}</td>
+  <td class="num">
+    {% if category.monthly_budget is not None %}
+      {{ category.monthly_budget }}
+    {% else %}
+      <span class="muted">—</span>
+    {% endif %}
+  </td>
+  <td style="text-align:right; white-space:nowrap;">
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="{% url 'finance:category_edit' category.id %}"
+      hx-target="#cat-row-{{ category.id }}"
+      hx-swap="outerHTML"
+    >Edit</button>
+    <button
+      type="button"
+      class="btn btn-sm btn-danger"
+      hx-delete="{% url 'finance:category_delete' category.id %}"
+      hx-target="#category-table"
+      hx-swap="outerHTML"
+      hx-confirm="Delete category '{{ category.name }}'? Transactions in it will become Uncategorized."
+    >Delete</button>
+  </td>
+</tr>

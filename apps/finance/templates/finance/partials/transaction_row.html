@@ -1,5 +1,19 @@
 <tr id="tx-row-{{ tx.id }}">
+  {% if show_meta %}
+    <td style="white-space:nowrap;">{{ tx.transaction_date|date:"Y-m-d" }}</td>
+  {% endif %}
   <td>{{ tx.description }}</td>
+  {% if show_meta %}
+    <td class="muted" style="white-space:nowrap;">
+      {% if tx.receipt_id %}
+        <a href="{% url 'finance:receipt_detail' tx.receipt_id %}">{{ tx.receipt.merchant_name|default:"Receipt" }}</a>
+      {% elif tx.import_hash %}
+        CSV
+      {% else %}
+        Manual
+      {% endif %}
+    </td>
+  {% endif %}
   <td>{{ tx.category.name|default:"Uncategorized" }}</td>
   <td class="num">{{ tx.amount }}</td>
   <td>
@@ -13,17 +27,17 @@
     <button
       type="button"
       class="btn btn-sm"
-      hx-get="{% url 'finance:transaction_edit' tx.id %}"
+      hx-get="{% url 'finance:transaction_edit' tx.id %}{% if show_meta %}?context=list{% endif %}"
       hx-target="#tx-row-{{ tx.id }}"
       hx-swap="outerHTML"
     >Edit</button>
     <button
       type="button"
       class="btn btn-sm btn-danger"
-      hx-delete="{% url 'finance:transaction_delete' tx.id %}"
-      hx-target="#transaction-table"
+      hx-delete="{% url 'finance:transaction_delete' tx.id %}{% if show_meta %}?context=list{% endif %}"
+      hx-target="{% if show_meta %}#tx-row-{{ tx.id }}{% else %}#transaction-table{% endif %}"
       hx-swap="outerHTML"
-      hx-confirm="Delete this line item?"
+      hx-confirm="Delete this transaction?"
     >Delete</button>
   </td>
 </tr>

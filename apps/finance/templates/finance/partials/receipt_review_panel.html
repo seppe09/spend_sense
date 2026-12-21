@@ -28,3 +28,9 @@
 
   {% include "finance/partials/transaction_table.html" %}
 </div>
+{% if is_polling %}
+  <h1 id="receipt-header-title" hx-swap-oob="true" style="margin:0.25rem 0 0; font-size:1.45rem;">
+    {{ receipt.merchant_name|default:"Receipt Review" }}
+  </h1>
+  <span id="receipt-header-status" hx-swap-oob="true" class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+{% endif %}

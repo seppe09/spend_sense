@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Transactions - Spend Sense{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 style="margin:0; font-size:1.5rem;">All Transactions</h1>
+  <div style="display:flex; gap:0.5rem;">
+    <a href="{% url 'finance:receipt_upload' %}" class="btn btn-sm">+ Upload Receipt</a>
+    <a href="{% url 'finance:csv_import' %}" class="btn btn-sm">+ Import CSV</a>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:1rem;">
+  <form method="get" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:0.75rem; align-items:end;">
+    <div>
+      <label class="muted" style="font-size:0.8rem;">Search</label>
+      <input type="text" name="q" value="{{ filters.q }}" class="input" placeholder="Description or merchant">
+    </div>
+    <div>
+      <label class="muted" style="font-size:0.8rem;">Category</label>
+      <select name="category" class="input">
+        <option value="">All categories</option>
+        <option value="uncategorized" {% if filters.category == "uncategorized" %}selected{% endif %}>Uncategorized</option>
+        {% for cat in categories %}
+          <option value="{{ cat.id }}" {% if filters.category == cat.id|stringformat:"s" %}selected{% endif %}>{{ cat.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="muted" style="font-size:0.8rem;">Start date</label>
+      <input type="date" name="start_date" value="{{ filters.start_date }}" class="input">
+    </div>
+    <div>
+      <label class="muted" style="font-size:0.8rem;">End date</label>
+      <input type="date" name="end_date" value="{{ filters.end_date }}" class="input">
+    </div>
+    <div>
+      <label class="muted" style="font-size:0.8rem;">Status</label>
+      <select name="status" class="input">
+        <option value="">All</option>
+        <option value="verified" {% if filters.status == "verified" %}selected{% endif %}>Verified</option>
+        <option value="unverified" {% if filters.status == "unverified" %}selected{% endif %}>Needs review</option>
+      </select>
+    </div>
+    <div style="display:flex; gap:0.4rem;">
+      <button type="submit" class="btn btn-primary">Filter</button>
+      <a href="{% url 'finance:transaction_list' %}" class="btn">Reset</a>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  {% if transactions %}
+    <table>
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Description</th>
+          <th>Source</th>
+          <th>Category</th>
+          <th class="num">Amount</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tx in transactions %}
+          {% include "finance/partials/transaction_row.html" with tx=tx show_meta=True %}
+        {% endfor %}
+      </tbody>
+    </table>
+
+    {% if page_obj.has_other_pages %}
+      <div class="toolbar" style="margin:1rem 0 0;">
+        <span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        <div style="display:flex; gap:0.5rem;">
+          {% if page_obj.has_previous %}
+            <a class="btn btn-sm" href="?page={{ page_obj.previous_page_number }}{% if querystring %}&{{ querystring }}{% endif %}">&larr; Previous</a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a class="btn btn-sm" href="?page={{ page_obj.next_page_number }}{% if querystring %}&{{ querystring }}{% endif %}">Next &rarr;</a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+  {% else %}
+    <p class="muted" style="margin:0;">No transactions match your current filters.</p>
+  {% endif %}
+</div>
+{% endblock %}

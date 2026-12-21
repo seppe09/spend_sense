@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Categories & Budgets - Spend Sense{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 style="margin:0; font-size:1.5rem;">Categories &amp; Budgets</h1>
+</div>
+
+<div class="card" style="margin-bottom:1rem;">
+  <h2 style="margin-top:0; font-size:1.05rem;">Add Category</h2>
+  <form
+    method="post"
+    action="{% url 'finance:category_create' %}"
+    hx-post="{% url 'finance:category_create' %}"
+    hx-target="#category-table"
+    hx-swap="outerHTML"
+    hx-on::after-request="if(event.detail.successful){ this.reset(); }"
+    style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:end;"
+  >
+    {% csrf_token %}
+    <div style="flex:1; min-width:180px;">
+      <label class="muted" style="font-size:0.8rem;">Name</label>
+      {{ form.name }}
+    </div>
+    <div style="width:160px;">
+      <label class="muted" style="font-size:0.8rem;">Monthly Budget</label>
+      {{ form.monthly_budget }}
+    </div>
+    <button type="submit" class="btn btn-primary">+ Add</button>
+  </form>
+  {% if form.errors %}
+    <div style="color:var(--danger); font-size:0.85rem; margin-top:0.5rem;">
+      {% for field, errs in form.errors.items %}{{ errs|join:", " }} {% endfor %}
+    </div>
+  {% endif %}
+</div>
+
+<div class="card">
+  {% include "finance/partials/category_table.html" %}
+</div>
+{% endblock %}

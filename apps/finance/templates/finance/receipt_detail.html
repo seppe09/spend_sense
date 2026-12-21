@@ -4,11 +4,11 @@
 <div class="toolbar">
   <div>
     <a href="{% url 'finance:receipt_list' %}" class="muted" style="text-decoration:none;">&larr; Back to Receipts</a>
-    <h1 style="margin:0.25rem 0 0; font-size:1.45rem;">
+    <h1 id="receipt-header-title" style="margin:0.25rem 0 0; font-size:1.45rem;">
       {{ receipt.merchant_name|default:"Receipt Review" }}
     </h1>
   </div>
-  <span class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+  <span id="receipt-header-status" class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
 </div>
 
 <div class="split">

@@ -40,6 +40,19 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if page_obj.has_other_pages %}
+      <div class="toolbar" style="margin:1rem 0 0;">
+        <span class="muted">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+        <div style="display:flex; gap:0.5rem;">
+          {% if page_obj.has_previous %}
+            <a class="btn btn-sm" href="?page={{ page_obj.previous_page_number }}">&larr; Previous</a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a class="btn btn-sm" href="?page={{ page_obj.next_page_number }}">Next &rarr;</a>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
   {% else %}
     <p class="muted" style="margin:0;">No receipts uploaded yet. Upload your first receipt to get started.</p>
   {% endif %}

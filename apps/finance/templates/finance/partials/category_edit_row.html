@@ -1,0 +1,31 @@
+<tr id="cat-row-{{ category.id }}">
+  <td>
+    {{ form.name }}
+    {% if form.name.errors %}
+      <div style="color:var(--danger); font-size:0.78rem;">{{ form.name.errors|join:", " }}</div>
+    {% endif %}
+  </td>
+  <td class="num">
+    {{ form.monthly_budget }}
+    {% if form.monthly_budget.errors %}
+      <div style="color:var(--danger); font-size:0.78rem;">{{ form.monthly_budget.errors|join:", " }}</div>
+    {% endif %}
+  </td>
+  <td style="text-align:right; white-space:nowrap;">
+    <button
+      type="button"
+      class="btn btn-sm btn-primary"
+      hx-post="{% url 'finance:category_edit' category.id %}"
+      hx-include="closest tr"
+      hx-target="#cat-row-{{ category.id }}"
+      hx-swap="outerHTML"
+    >Save</button>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="{% url 'finance:category_edit' category.id %}?cancel=1"
+      hx-target="#cat-row-{{ category.id }}"
+      hx-swap="outerHTML"
+    >Cancel</button>
+  </td>
+</tr>
