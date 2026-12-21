@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import environ
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -18,12 +19,18 @@ if env_file.exists():
     environ.Env.read_env(env_file)
 
 # Security
+DEFAULT_INSECURE_SECRET_KEY = "django-insecure-dev-only-change-me-in-production"
 SECRET_KEY = env(
     "DJANGO_SECRET_KEY",
-    default="django-insecure-dev-only-change-me-in-production",
+    default=DEFAULT_INSECURE_SECRET_KEY,
 )
 DEBUG = env("DJANGO_DEBUG")
 ALLOWED_HOSTS = env("DJANGO_ALLOWED_HOSTS")
+
+if not DEBUG and SECRET_KEY == DEFAULT_INSECURE_SECRET_KEY:
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be set to a secure random value when DJANGO_DEBUG is False."
+    )
 
 # Application definition
 INSTALLED_APPS = [
