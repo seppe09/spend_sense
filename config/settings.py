@@ -32,6 +32,19 @@ if not DEBUG and SECRET_KEY == DEFAULT_INSECURE_SECRET_KEY:
         "DJANGO_SECRET_KEY must be set to a secure random value when DJANGO_DEBUG is False."
     )
 
+# Baseline HTTP security headers and upload limits
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
+DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
+
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 # Application definition
 INSTALLED_APPS = [
     "django.contrib.admin",
