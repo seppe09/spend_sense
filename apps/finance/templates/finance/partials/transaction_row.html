@@ -1,0 +1,29 @@
+<tr id="tx-row-{{ tx.id }}">
+  <td>{{ tx.description }}</td>
+  <td>{{ tx.category.name|default:"Uncategorized" }}</td>
+  <td class="num">{{ tx.amount }}</td>
+  <td>
+    {% if tx.is_verified %}
+      <span class="badge badge-verified">Verified</span>
+    {% else %}
+      <span class="badge badge-unverified">Needs review</span>
+    {% endif %}
+  </td>
+  <td style="text-align:right; white-space:nowrap;">
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="{% url 'finance:transaction_edit' tx.id %}"
+      hx-target="#tx-row-{{ tx.id }}"
+      hx-swap="outerHTML"
+    >Edit</button>
+    <button
+      type="button"
+      class="btn btn-sm btn-danger"
+      hx-delete="{% url 'finance:transaction_delete' tx.id %}"
+      hx-target="#transaction-table"
+      hx-swap="outerHTML"
+      hx-confirm="Delete this line item?"
+    >Delete</button>
+  </td>
+</tr>

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Review Receipt - Spend Sense{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <div>
+    <a href="{% url 'finance:receipt_list' %}" class="muted" style="text-decoration:none;">&larr; Back to Receipts</a>
+    <h1 style="margin:0.25rem 0 0; font-size:1.45rem;">
+      {{ receipt.merchant_name|default:"Receipt Review" }}
+    </h1>
+  </div>
+  <span class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+</div>
+
+<div class="split">
+  <div class="card">
+    <h2 style="margin-top:0; font-size:1rem;">Uploaded Image</h2>
+    {% if receipt.image %}
+      <img src="{{ receipt.image.url }}" alt="Receipt image" class="receipt-image">
+    {% else %}
+      <p class="muted">No image attached.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    {% include "finance/partials/receipt_review_panel.html" %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,44 @@
+<tr id="tx-row-{{ tx.id }}">
+  <td>
+    {{ form.description }}
+    {% if form.description.errors %}
+      <div style="color:var(--danger); font-size:0.78rem;">{{ form.description.errors|join:", " }}</div>
+    {% endif %}
+  </td>
+  <td>
+    {{ form.category }}
+    {% if form.category.errors %}
+      <div style="color:var(--danger); font-size:0.78rem;">{{ form.category.errors|join:", " }}</div>
+    {% endif %}
+  </td>
+  <td class="num">
+    {{ form.amount }}
+    {% if form.amount.errors %}
+      <div style="color:var(--danger); font-size:0.78rem;">{{ form.amount.errors|join:", " }}</div>
+    {% endif %}
+  </td>
+  <td>
+    {% if tx.is_verified %}
+      <span class="badge badge-verified">Verified</span>
+    {% else %}
+      <span class="badge badge-unverified">Needs review</span>
+    {% endif %}
+  </td>
+  <td style="text-align:right; white-space:nowrap;">
+    <button
+      type="button"
+      class="btn btn-sm btn-primary"
+      hx-post="{% url 'finance:transaction_edit' tx.id %}"
+      hx-include="closest tr"
+      hx-target="#tx-row-{{ tx.id }}"
+      hx-swap="outerHTML"
+    >Save</button>
+    <button
+      type="button"
+      class="btn btn-sm"
+      hx-get="{% url 'finance:transaction_edit' tx.id %}?cancel=1"
+      hx-target="#tx-row-{{ tx.id }}"
+      hx-swap="outerHTML"
+    >Cancel</button>
+  </td>
+</tr>

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Receipts - Spend Sense{% endblock %}
+{% block content %}
+<div class="toolbar">
+  <h1 style="margin:0; font-size:1.5rem;">Your Receipts</h1>
+  <a href="{% url 'finance:receipt_upload' %}" class="btn btn-primary">+ Upload Receipt</a>
+</div>
+
+<div class="card">
+  {% if receipts %}
+    <table>
+      <thead>
+        <tr>
+          <th>Merchant</th>
+          <th>Date</th>
+          <th class="num">Total</th>
+          <th>Status</th>
+          <th>Uploaded</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for receipt in receipts %}
+          <tr>
+            <td>{{ receipt.merchant_name|default:"Processing..." }}</td>
+            <td>{{ receipt.transaction_date|default:"—" }}</td>
+            <td class="num">
+              {% if receipt.total_amount is not None %}
+                {{ receipt.currency }} {{ receipt.total_amount }}
+              {% else %}
+                —
+              {% endif %}
+            </td>
+            <td><span class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span></td>
+            <td class="muted">{{ receipt.created_at|date:"Y-m-d H:i" }}</td>
+            <td style="text-align:right;">
+              <a class="btn btn-sm" href="{% url 'finance:receipt_detail' receipt.id %}">Review</a>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted" style="margin:0;">No receipts uploaded yet. Upload your first receipt to get started.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+from django.urls import path
+
+from . import views
+
+app_name = "finance"
+
+urlpatterns = [
+    path("", views.receipt_list, name="receipt_list"),
+    path("receipts/upload/", views.receipt_upload, name="receipt_upload"),
+    path("receipts/<uuid:receipt_id>/", views.receipt_detail, name="receipt_detail"),
+    path(
+        "receipts/<uuid:receipt_id>/verify-all/",
+        views.receipt_verify_all,
+        name="receipt_verify_all",
+    ),
+    path("transactions/<int:tx_id>/edit/", views.transaction_edit, name="transaction_edit"),
+    path(
+        "transactions/<int:tx_id>/delete/",
+        views.transaction_delete,
+        name="transaction_delete",
+    ),
+    path("imports/csv/", views.csv_import, name="csv_import"),
+    path("assistant/", views.budget_assistant, name="budget_assistant"),
+    path("assistant/ask/", views.budget_assistant_ask, name="budget_assistant_ask"),
+]

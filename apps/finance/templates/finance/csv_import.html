@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Import Bank CSV - Spend Sense{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 640px; margin: 1rem auto;">
+  <h1 style="margin-top:0; font-size:1.4rem;">Import Bank Statement CSV</h1>
+  <p class="muted">
+    Upload a CSV file with columns <code>date</code>, <code>description</code>, and <code>amount</code>.
+    Duplicate rows are skipped automatically using a deterministic SHA-256 hash.
+  </p>
+
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="btn btn-primary">Import &amp; Categorize</button>
+  </form>
+
+  {% if summary %}
+    <div class="card" style="margin-top:1.25rem; background:#f9fafb;">
+      <h2 style="margin-top:0; font-size:1.1rem;">Import Summary</h2>
+      <ul style="margin:0; padding-left:1.2rem;">
+        <li><strong>Rows imported:</strong> {{ summary.rows_imported }}</li>
+        <li><strong>Duplicates skipped:</strong> {{ summary.duplicates_skipped }}</li>
+        <li><strong>Rows queued for categorization:</strong> {{ summary.rows_queued }} ({{ summary.batches_queued }} batch{{ summary.batches_queued|pluralize:"es" }})</li>
+      </ul>
+      {% if summary.errors %}
+        <div style="margin-top:0.75rem; color:var(--danger); font-size:0.9rem;">
+          <strong>Skipped invalid rows:</strong>
+          <ul style="margin:0.25rem 0 0; padding-left:1.2rem;">
+            {% for err in summary.errors %}
+              <li>{{ err }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

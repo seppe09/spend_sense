@@ -1,0 +1,30 @@
+<div
+  id="receipt-review-panel"
+  {% if receipt.status == "PENDING" %}
+    hx-get="{% url 'finance:receipt_detail' receipt.id %}?partial=status"
+    hx-trigger="every 3s"
+    hx-swap="outerHTML"
+  {% endif %}
+>
+  <div class="toolbar" style="margin-bottom:0.75rem;">
+    <div>
+      <strong>Merchant:</strong> {{ receipt.merchant_name|default:"—" }} &nbsp;|&nbsp;
+      <strong>Date:</strong> {{ receipt.transaction_date|default:"—" }} &nbsp;|&nbsp;
+      <strong>Total:</strong>
+      {% if receipt.total_amount is not None %}
+        {{ receipt.currency }} {{ receipt.total_amount }}
+      {% else %}
+        —
+      {% endif %}
+    </div>
+    <span class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+  </div>
+
+  {% if receipt.status == "PENDING" %}
+    <p class="muted">Extracting line items from your receipt. This view will update automatically...</p>
+  {% elif receipt.status == "FAILED" %}
+    <p style="color:var(--danger);">AI extraction failed for this receipt. Please re-upload a clearer image.</p>
+  {% endif %}
+
+  {% include "finance/partials/transaction_table.html" %}
+</div>

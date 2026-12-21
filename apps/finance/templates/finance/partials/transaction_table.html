@@ -1,0 +1,43 @@
+<div id="transaction-table">
+  <div class="toolbar" style="margin-top:0.5rem;">
+    <span class="muted">
+      Line items: {{ verified_count }} / {{ total_count }} verified
+    </span>
+    {% if transactions %}
+      <form
+        method="post"
+        action="{% url 'finance:receipt_verify_all' receipt.id %}"
+        hx-post="{% url 'finance:receipt_verify_all' receipt.id %}"
+        hx-target="#transaction-table"
+        hx-swap="outerHTML"
+        style="margin:0;"
+      >
+        {% csrf_token %}
+        <button type="submit" class="btn btn-success btn-sm" {% if all_verified %}disabled{% endif %}>
+          {% if all_verified %}All Verified{% else %}Verify All{% endif %}
+        </button>
+      </form>
+    {% endif %}
+  </div>
+
+  {% if transactions %}
+    <table>
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th>Category</th>
+          <th class="num">Amount</th>
+          <th>Status</th>
+          <th style="text-align:right;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for tx in transactions %}
+          {% include "finance/partials/transaction_row.html" with tx=tx %}
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted" style="margin-bottom:0;">No extracted line items yet.</p>
+  {% endif %}
+</div>
