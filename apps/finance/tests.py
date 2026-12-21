@@ -19,7 +19,10 @@ from apps.finance.agent_tools import (
     get_monthly_trend,
     get_spending_by_category,
 )
+from apps.finance.csv_import import _parse_amount
+from apps.finance.llm import call_chat_completions, encode_image_as_data_uri
 from apps.finance.models import Category, Receipt, Transaction
+from apps.finance.schemas import ReceiptExtractionSchema
 from apps.finance.tasks import categorize_transactions_batch, process_receipt_image
 
 User = get_user_model()
@@ -117,7 +120,10 @@ class SpendSenseEndToEndTests(TestCase):
     def test_upload_review_htmx_and_user_isolation(self):
         with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
             self.client.force_login(self.alice)
-            with patch("apps.finance.views.process_receipt_image.delay") as mock_delay:
+            with (
+                patch("apps.finance.views.process_receipt_image.delay") as mock_delay,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
                 resp = self.client.post(
                     reverse("finance:receipt_upload"),
                     {
@@ -206,7 +212,10 @@ class SpendSenseEndToEndTests(TestCase):
         ).encode("utf-8")
 
         self.client.force_login(self.alice)
-        with patch("apps.finance.views.categorize_transactions_batch.delay") as mock_delay:
+        with (
+            patch("apps.finance.views.categorize_transactions_batch.delay") as mock_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             resp = self.client.post(
                 reverse("finance:csv_import"),
                 {"file": SimpleUploadedFile("stmt.csv", csv_bytes, content_type="text/csv")},
@@ -218,7 +227,10 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertEqual(len(queued_ids), 2)
 
         # Re-upload skips everything
-        with patch("apps.finance.views.categorize_transactions_batch.delay") as mock_delay2:
+        with (
+            patch("apps.finance.views.categorize_transactions_batch.delay") as mock_delay2,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
             resp2 = self.client.post(
                 reverse("finance:csv_import"),
                 {"file": SimpleUploadedFile("stmt.csv", csv_bytes, content_type="text/csv")},
@@ -362,3 +374,274 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertContains(resp, "$150.00")
         self.assertContains(resp, "get_budget_status")
         self.assertEqual(mock_llm.call_count, 2)
+
+    def test_storage_agnostic_encoding_and_strict_json_schema(self):
+        # Raw bytes + filename
+        uri = encode_image_as_data_uri(b"abc", filename="receipt.png")
+        self.assertTrue(uri.startswith("data:image/png;base64,"))
+
+        # Storage-agnostic FieldFile-like object with no .path attribute
+        class FakeFieldFile:
+            name = "receipts/2026/12/sample.jpg"
+
+            def open(self, mode="rb"):
+                return io.BytesIO(b"jpeg-bytes")
+
+        uri2 = encode_image_as_data_uri(FakeFieldFile())
+        self.assertTrue(uri2.startswith("data:image/jpeg;base64,"))
+
+        # Verify payload includes strict: True in json_schema
+        captured = {}
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode("utf-8")
+
+        def fake_urlopen(req, timeout=None):
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            return FakeResp()
+
+        with (
+            override_settings(LLM_API_KEY="test-key"),
+            patch("apps.finance.llm.request.urlopen", side_effect=fake_urlopen),
+        ):
+            call_chat_completions(
+                [{"role": "user", "content": "hi"}],
+                response_schema=ReceiptExtractionSchema,
+            )
+        self.assertTrue(captured["payload"]["response_format"]["json_schema"]["strict"])
+
+    def test_receipt_retry_preserves_verified_transactions(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("r.png", _make_png_bytes(), content_type="image/png"),
+            )
+            verified_tx = Transaction.objects.create(
+                user=self.alice,
+                receipt=receipt,
+                category=self.cat_groceries,
+                description="Verified Item",
+                amount=Decimal("10.00"),
+                transaction_date=date(2026, 11, 1),
+                is_verified=True,
+            )
+            unverified_tx = Transaction.objects.create(
+                user=self.alice,
+                receipt=receipt,
+                category=self.cat_groceries,
+                description="Stale Unverified",
+                amount=Decimal("5.00"),
+                transaction_date=date(2026, 11, 1),
+                is_verified=False,
+            )
+            fake_json = json.dumps(
+                {
+                    "merchant_name": "Corner Shop",
+                    "transaction_date": "2026-11-01",
+                    "total_amount": "12.00",
+                    "currency": "USD",
+                    "items": [
+                        {
+                            "description": "Fresh Item",
+                            "amount": "12.00",
+                            "suggested_category": "Groceries",
+                        }
+                    ],
+                }
+            )
+            fake_resp = {"choices": [{"message": {"content": fake_json}}]}
+            with patch("apps.finance.tasks.call_chat_completions", return_value=fake_resp):
+                status = process_receipt_image(str(receipt.id))
+
+            self.assertEqual(status, Receipt.Status.PROCESSED)
+            self.assertTrue(Transaction.objects.filter(pk=verified_tx.pk).exists())
+            self.assertFalse(Transaction.objects.filter(pk=unverified_tx.pk).exists())
+            self.assertTrue(
+                Transaction.objects.filter(receipt=receipt, description="Fresh Item").exists()
+            )
+
+    def test_csv_currency_symbols_and_expenses_negative_normalization(self):
+        self.assertEqual(_parse_amount("$1,234.50"), Decimal("1234.50"))
+        self.assertEqual(_parse_amount("€45.20"), Decimal("45.20"))
+        self.assertEqual(_parse_amount("£19.99"), Decimal("19.99"))
+        self.assertEqual(_parse_amount("₹500.00"), Decimal("500.00"))
+        self.assertEqual(_parse_amount("($45.00)"), Decimal("-45.00"))
+
+        csv_bytes = (
+            "date,description,amount\n"
+            "2026-11-01,Payroll Deposit,2500.00\n"
+            "2026-11-02,Grocery Store,($45.00)\n"
+            "2026-11-03,Coffee,-€6.75\n"
+        ).encode("utf-8")
+
+        self.client.force_login(self.alice)
+        with (
+            patch("apps.finance.views.categorize_transactions_batch.delay") as mock_delay,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            resp = self.client.post(
+                reverse("finance:csv_import"),
+                {
+                    "file": SimpleUploadedFile("bank.csv", csv_bytes, content_type="text/csv"),
+                    "expenses_negative": "on",
+                },
+            )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Rows imported:</strong> 2")
+        self.assertContains(resp, "Income/deposit rows skipped:</strong> 1")
+        mock_delay.assert_called_once()
+        amounts = dict(
+            Transaction.objects.filter(user=self.alice).values_list("description", "amount")
+        )
+        self.assertEqual(amounts["Grocery Store"], Decimal("45.00"))
+        self.assertEqual(amounts["Coffee"], Decimal("6.75"))
+        self.assertNotIn("Payroll Deposit", amounts)
+
+    def test_htmx_oob_header_sync_4xx_script_and_receipt_pagination(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            for idx in range(22):
+                Receipt.objects.create(
+                    user=self.alice,
+                    merchant_name=f"Store {idx}",
+                    image=SimpleUploadedFile(
+                        f"r{idx}.png", _make_png_bytes(), content_type="image/png"
+                    ),
+                )
+            self.client.force_login(self.alice)
+            page1 = self.client.get(reverse("finance:receipt_list"))
+            self.assertEqual(page1.status_code, 200)
+            self.assertContains(page1, "Page 1 of 2")
+            self.assertContains(page1, "htmx:beforeSwap")
+
+            page2 = self.client.get(reverse("finance:receipt_list") + "?page=2")
+            self.assertEqual(page2.status_code, 200)
+            self.assertContains(page2, "Page 2 of 2")
+
+            receipt = Receipt.objects.filter(user=self.alice).first()
+            poll = self.client.get(
+                reverse("finance:receipt_detail", args=[receipt.id]) + "?partial=status",
+                HTTP_HX_REQUEST="true",
+            )
+            self.assertEqual(poll.status_code, 200)
+            self.assertContains(poll, 'id="receipt-header-title" hx-swap-oob="true"')
+            self.assertContains(poll, 'id="receipt-header-status" hx-swap-oob="true"')
+
+    def test_transactions_categories_and_signup_flows_and_isolation(self):
+        tx_alice = Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Sushi Bar",
+            amount=Decimal("64.00"),
+            transaction_date=date(2026, 12, 2),
+            is_verified=True,
+        )
+        tx_alice_uncat = Transaction.objects.create(
+            user=self.alice,
+            category=None,
+            description="Hardware Store",
+            amount=Decimal("22.00"),
+            transaction_date=date(2026, 11, 20),
+            is_verified=False,
+        )
+        Transaction.objects.create(
+            user=self.bob,
+            category=self.cat_bob,
+            description="Bob Private Expense",
+            amount=Decimal("555.00"),
+            transaction_date=date(2026, 12, 2),
+        )
+
+        # Transactions list & filters
+        self.client.force_login(self.alice)
+        resp = self.client.get(reverse("finance:transaction_list"))
+        self.assertContains(resp, "Sushi Bar")
+        self.assertContains(resp, "Hardware Store")
+        self.assertNotContains(resp, "Bob Private Expense")
+
+        filtered = self.client.get(
+            reverse("finance:transaction_list"),
+            {"q": "sushi", "status": "verified", "category": self.cat_dining.id},
+        )
+        self.assertContains(filtered, "Sushi Bar")
+        self.assertNotContains(filtered, "Hardware Store")
+
+        # Delete via list context returns empty body (removes row in place)
+        del_resp = self.client.delete(
+            reverse("finance:transaction_delete", args=[tx_alice_uncat.id]) + "?context=list",
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertEqual(del_resp.content, b"")
+        self.assertFalse(Transaction.objects.filter(pk=tx_alice_uncat.pk).exists())
+
+        # Categories CRUD (HTMX)
+        cat_page = self.client.get(reverse("finance:category_list"))
+        self.assertContains(cat_page, "Dining")
+        create_resp = self.client.post(
+            reverse("finance:category_create"),
+            {"name": "Travel", "monthly_budget": "350.00"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(create_resp.status_code, 200)
+        travel = Category.objects.get(user=self.alice, name="Travel")
+        self.assertEqual(travel.monthly_budget, Decimal("350.00"))
+
+        edit_resp = self.client.post(
+            reverse("finance:category_edit", args=[travel.id]),
+            {"name": "Flights", "monthly_budget": "500.00"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(edit_resp.status_code, 200)
+        travel.refresh_from_db()
+        self.assertEqual(travel.name, "Flights")
+
+        # Cross-user isolation on categories & transactions
+        self.client.force_login(self.bob)
+        self.assertEqual(
+            self.client.get(reverse("finance:category_edit", args=[travel.id])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.delete(reverse("finance:category_delete", args=[travel.id])).status_code,
+            404,
+        )
+        bob_txs = self.client.get(reverse("finance:transaction_list"))
+        self.assertNotContains(bob_txs, "Sushi Bar")
+        self.assertContains(bob_txs, "Bob Private Expense")
+
+        # Delete own category back as Alice
+        self.client.force_login(self.alice)
+        self.assertEqual(
+            self.client.delete(
+                reverse("finance:category_delete", args=[travel.id]),
+                HTTP_HX_REQUEST="true",
+            ).status_code,
+            200,
+        )
+        self.assertFalse(Category.objects.filter(pk=travel.pk).exists())
+        self.assertTrue(Transaction.objects.filter(pk=tx_alice.pk).exists())
+
+        # Sign-Up flow creates custom User, logs in, and redirects
+        self.client.logout()
+        signup_resp = self.client.post(
+            reverse("signup"),
+            {
+                "username": "carol",
+                "email": "carol@example.com",
+                "default_currency": "EUR",
+                "password1": "Str0ngPass!123",
+                "password2": "Str0ngPass!123",
+            },
+        )
+        self.assertRedirects(signup_resp, reverse("finance:receipt_list"))
+        carol = User.objects.get(username="carol")
+        self.assertEqual(carol.email, "carol@example.com")
+        self.assertEqual(carol.default_currency, "EUR")
+        self.assertEqual(int(self.client.session["_auth_user_id"]), carol.id)
