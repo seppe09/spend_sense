@@ -6,6 +6,7 @@ exposed in `TOOL_SCHEMAS`. All queries strictly filter by `user`.
 
 import calendar
 import json
+import logging
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,17 @@ from django.db.models.functions import TruncMonth
 from django.utils import timezone
 
 from .models import Category, Transaction
+
+logger = logging.getLogger(__name__)
+MAX_TOOL_ARGS_LENGTH = 16 * 1024  # 16 KB
+
+
+def _coerce_int(value: Any, *, default: int, name: str) -> int:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"Invalid integer for '{name}': boolean is not allowed.")
+    return int(value)
 
 
 def _parse_optional_date(value: str | None) -> date | None:
@@ -66,7 +78,7 @@ def get_monthly_trend(
     category_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Aggregate monthly spending trend using TruncMonth for the authenticated user."""
-    months = max(1, min(int(months or 6), 36))
+    months = max(1, min(_coerce_int(months, default=6, name="months"), 36))
     today = timezone.localdate()
     # Compute first day of the window N months ago (inclusive of current month)
     total_months = today.year * 12 + (today.month - 1) - (months - 1)
@@ -104,7 +116,7 @@ def get_largest_expenses(
     category_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return the user's largest individual transactions within optional filters."""
-    limit = max(1, min(int(limit or 5), 25))
+    limit = max(1, min(_coerce_int(limit, default=5, name="limit"), 25))
     qs = Transaction.objects.filter(user=user).select_related("category")
     start = _parse_optional_date(start_date)
     end = _parse_optional_date(end_date)
@@ -135,8 +147,10 @@ def get_budget_status(
 ) -> list[dict[str, Any]]:
     """Compare actual monthly spending against each category's monthly budget."""
     today = timezone.localdate()
-    target_year = int(year) if year is not None else today.year
-    target_month = int(month) if month is not None else today.month
+    target_year = _coerce_int(year, default=today.year, name="year")
+    target_month = _coerce_int(month, default=today.month, name="month")
+    if not (1970 <= target_year <= 2100):
+        raise ValueError(f"Invalid year: {target_year}. Must be between 1970 and 2100.")
     if not (1 <= target_month <= 12):
         raise ValueError(f"Invalid month: {target_month}. Must be between 1 and 12.")
 
@@ -321,6 +335,8 @@ def execute_tool_call(user, name: str, raw_arguments: str | dict[str, Any]) -> A
         return {"error": f"Unknown tool: {name}"}
 
     if isinstance(raw_arguments, str):
+        if len(raw_arguments) > MAX_TOOL_ARGS_LENGTH:
+            return {"error": "Tool arguments exceeded maximum allowed size."}
         try:
             args = json.loads(raw_arguments) if raw_arguments.strip() else {}
         except json.JSONDecodeError as exc:
@@ -330,10 +346,16 @@ def execute_tool_call(user, name: str, raw_arguments: str | dict[str, Any]) -> A
     else:
         return {"error": "Tool arguments must be a JSON object."}
 
+    if not isinstance(args, dict):
+        return {"error": "Tool arguments must be a JSON object."}
+
     allowed = _ALLOWED_TOOL_PARAMS[name]
     sanitized = {k: v for k, v in args.items() if k in allowed and v is not None}
 
     try:
         return func(user=user, **sanitized)
-    except Exception as exc:  # noqa: BLE001
+    except ValueError as exc:
         return {"error": str(exc)}
+    except Exception:  # noqa: BLE001
+        logger.exception("Unexpected error executing tool '%s' for user %s", name, user.id)
+        return {"error": "Unable to complete that data query."}

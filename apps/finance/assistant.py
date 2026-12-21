@@ -11,6 +11,7 @@ from .agent_tools import TOOL_SCHEMAS, execute_tool_call
 from .llm import LLMConfigurationError, LLMRequestError, call_chat_completions
 
 logger = logging.getLogger(__name__)
+MAX_QUESTION_LENGTH = 2000
 
 
 @dataclass
@@ -27,6 +28,13 @@ def run_budget_assistant(
     max_iterations: int = 5,
 ) -> AssistantReply:
     """Answer a user's budget question by letting the LLM invoke read-only ORM tools."""
+    cleaned_question = question.strip()
+    if len(cleaned_question) > MAX_QUESTION_LENGTH:
+        return AssistantReply(
+            answer="",
+            error=f"Question is too long (maximum {MAX_QUESTION_LENGTH} characters).",
+        )
+
     today = timezone.localdate()
     currency = getattr(user, "default_currency", "USD") or "USD"
     messages: list[dict[str, Any]] = [
@@ -40,7 +48,7 @@ def run_budget_assistant(
                 "range or month your answer covers."
             ),
         },
-        {"role": "user", "content": question.strip()},
+        {"role": "user", "content": cleaned_question},
     ]
 
     tools_used: list[str] = []
@@ -72,15 +80,21 @@ def run_budget_assistant(
             )
 
             for tc in tool_calls:
+                if not isinstance(tc, dict):
+                    continue
                 fn = tc.get("function") or {}
+                if not isinstance(fn, dict):
+                    continue
                 fn_name = fn.get("name", "")
+                if not isinstance(fn_name, str):
+                    fn_name = ""
                 fn_args = fn.get("arguments", "{}")
                 result = execute_tool_call(user, fn_name, fn_args)
                 tools_used.append(fn_name)
                 messages.append(
                     {
                         "role": "tool",
-                        "tool_call_id": tc.get("id", ""),
+                        "tool_call_id": str(tc.get("id", "")),
                         "name": fn_name,
                         "content": json.dumps(result),
                     }
@@ -90,16 +104,16 @@ def run_budget_assistant(
             answer="I reached the tool-calling step limit before finishing. Please try a more specific question.",
             tools_used=tools_used,
         )
-    except LLMConfigurationError as exc:
+    except LLMConfigurationError:
         return AssistantReply(
             answer="",
             tools_used=tools_used,
-            error=str(exc),
+            error="The budget assistant is not configured yet. Please set LLM_API_KEY.",
         )
-    except (LLMRequestError, KeyError, IndexError, TypeError) as exc:
+    except (LLMRequestError, KeyError, IndexError, TypeError):
         logger.exception("Budget assistant LLM error for user %s", user.id)
         return AssistantReply(
             answer="",
             tools_used=tools_used,
-            error=f"Assistant error: {exc}",
+            error="Sorry, the assistant encountered an error. Please try again later.",
         )

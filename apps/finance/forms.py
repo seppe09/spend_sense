@@ -1,6 +1,13 @@
+from decimal import Decimal
+from pathlib import Path
+
 from django import forms
 
 from .models import Category, Receipt, Transaction
+
+ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+MAX_RECEIPT_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 class ReceiptUploadForm(forms.ModelForm):
@@ -12,6 +19,17 @@ class ReceiptUploadForm(forms.ModelForm):
                 attrs={"accept": "image/*", "class": "file-input"}
             )
         }
+
+    def clean_image(self):
+        uploaded = self.cleaned_data["image"]
+        ext = Path(uploaded.name).suffix.lower()
+        if ext not in ALLOWED_IMAGE_EXTENSIONS:
+            raise forms.ValidationError(
+                "Unsupported image format. Please upload a JPG, PNG, WebP, or GIF."
+            )
+        if uploaded.size > MAX_RECEIPT_UPLOAD_BYTES:
+            raise forms.ValidationError("Image file must be 10 MB or smaller.")
+        return uploaded
 
 
 class TransactionEditForm(forms.ModelForm):
@@ -34,6 +52,12 @@ class TransactionEditForm(forms.ModelForm):
             self.fields["category"].queryset = Category.objects.filter(user=user)
         else:
             self.fields["category"].queryset = Category.objects.none()
+
+    def clean_description(self):
+        description = self.cleaned_data["description"].strip()
+        if not description:
+            raise forms.ValidationError("Description is required.")
+        return description
 
 
 class CSVUploadForm(forms.Form):
@@ -58,6 +82,8 @@ class CSVUploadForm(forms.Form):
         uploaded = self.cleaned_data["file"]
         if not uploaded.name.lower().endswith(".csv"):
             raise forms.ValidationError("Please upload a .csv file.")
+        if uploaded.size > MAX_CSV_UPLOAD_BYTES:
+            raise forms.ValidationError("CSV file must be 5 MB or smaller.")
         return uploaded
 
 
@@ -95,3 +121,9 @@ class CategoryForm(forms.ModelForm):
             if qs.exists():
                 raise forms.ValidationError("You already have a category with this name.")
         return name
+
+    def clean_monthly_budget(self):
+        budget = self.cleaned_data.get("monthly_budget")
+        if budget is not None and budget < Decimal("0.00"):
+            raise forms.ValidationError("Monthly budget cannot be negative.")
+        return budget

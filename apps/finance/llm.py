@@ -4,10 +4,13 @@ import base64
 import json
 import mimetypes
 from typing import Any
-from urllib import error, request
+from urllib import error, parse, request
 
 from django.conf import settings
 from pydantic import BaseModel
+
+MAX_LLM_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 class LLMConfigurationError(RuntimeError):
@@ -71,6 +74,10 @@ def call_chat_completions(
         payload["tool_choice"] = tool_choice or "auto"
 
     url = f"{settings.LLM_BASE_URL}/chat/completions"
+    parsed_url = parse.urlparse(url)
+    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+        raise LLMConfigurationError("LLM_BASE_URL must be a valid http:// or https:// URL.")
+
     body = json.dumps(payload).encode("utf-8")
     req = request.Request(
         url,
@@ -84,9 +91,12 @@ def call_chat_completions(
 
     try:
         with request.urlopen(req, timeout=settings.LLM_TIMEOUT_SECONDS) as resp:
-            raw_body = resp.read().decode("utf-8")
+            raw_chunk = resp.read(MAX_LLM_RESPONSE_BYTES + 1)
+            if len(raw_chunk) > MAX_LLM_RESPONSE_BYTES:
+                raise LLMRequestError("LLM API response exceeded maximum allowed size.")
+            raw_body = raw_chunk.decode("utf-8")
     except error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
+        detail = exc.read(4096).decode("utf-8", errors="replace")
         raise LLMRequestError(f"LLM API returned HTTP {exc.code}: {detail}") from exc
     except error.URLError as exc:
         raise LLMRequestError(f"Failed to reach LLM API: {exc.reason}") from exc
@@ -119,10 +129,14 @@ def encode_image_as_data_uri(
     """
     if isinstance(image_source, (bytes, bytearray)):
         raw_bytes = bytes(image_source)
+        if len(raw_bytes) > MAX_IMAGE_BYTES:
+            raise ValueError("Image exceeds maximum allowed size of 10 MB.")
         guess_name = filename or "image.jpg"
     elif hasattr(image_source, "open"):
         with image_source.open("rb") as fh:
-            raw_bytes = fh.read()
+            raw_bytes = fh.read(MAX_IMAGE_BYTES + 1)
+        if len(raw_bytes) > MAX_IMAGE_BYTES:
+            raise ValueError("Image exceeds maximum allowed size of 10 MB.")
         guess_name = filename or getattr(image_source, "name", "") or "image.jpg"
     else:
         raise TypeError("image_source must be raw bytes or a Django FieldFile.")

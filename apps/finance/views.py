@@ -9,7 +9,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .assistant import run_budget_assistant
+from .assistant import MAX_QUESTION_LENGTH, run_budget_assistant
 from .csv_import import CSVImportError, chunk_ids, parse_and_import_csv
 from .forms import CategoryForm, CSVUploadForm, ReceiptUploadForm, TransactionEditForm
 from .models import Category, Receipt, Transaction
@@ -182,8 +182,10 @@ def transaction_list(request):
         )
     if category_param == "uncategorized":
         qs = qs.filter(category__isnull=True)
-    elif category_param.isdigit():
+    elif category_param.isdigit() and len(category_param) <= 18:
         qs = qs.filter(category_id=int(category_param), category__user=request.user)
+    elif category_param:
+        qs = qs.none()
     if start_date:
         try:
             qs = qs.filter(transaction_date__gte=date.fromisoformat(start_date))
@@ -403,6 +405,16 @@ def budget_assistant_ask(request):
             request,
             "finance/partials/chat_exchange.html",
             {"question": "", "error": "Please enter a question."},
+            status=400 if _is_htmx(request) else 200,
+        )
+    if len(question) > MAX_QUESTION_LENGTH:
+        return render(
+            request,
+            "finance/partials/chat_exchange.html",
+            {
+                "question": "",
+                "error": f"Question is too long (maximum {MAX_QUESTION_LENGTH} characters).",
+            },
             status=400 if _is_htmx(request) else 200,
         )
 
