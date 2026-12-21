@@ -1,0 +1,238 @@
+import json
+import logging
+from pathlib import Path
+
+from celery import shared_task
+from django.db import transaction
+
+from .llm import (
+    call_chat_completions,
+    encode_image_as_data_uri,
+    extract_message_content,
+)
+from .models import Category, Receipt, Transaction
+from .schemas import BatchCategorizationSchema, ReceiptExtractionSchema
+
+logger = logging.getLogger(__name__)
+
+
+def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dict]:
+    """Call a multimodal vision LLM to extract structured receipt data."""
+    image_uri = encode_image_as_data_uri(Path(receipt.image.path))
+    existing_categories = list(
+        Category.objects.filter(user=receipt.user).values_list("name", flat=True)
+    )
+    category_hint = (
+        f"Prefer matching these existing categories when appropriate: {', '.join(existing_categories)}."
+        if existing_categories
+        else "Suggest clear, concise spending category names (e.g., Groceries, Dining, Utilities)."
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are an accurate receipt OCR and bookkeeping assistant. "
+                "Extract merchant_name, transaction_date (YYYY-MM-DD), total_amount, "
+                "3-letter currency code, and all line items with suggested_category. "
+                f"{category_hint}"
+            ),
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": "Extract all structured data from this receipt image.",
+                },
+                {
+                    "type": "image_url",
+                    "image_url": {"url": image_uri},
+                },
+            ],
+        },
+    ]
+
+    raw_response = call_chat_completions(
+        messages,
+        response_schema=ReceiptExtractionSchema,
+        temperature=0.0,
+    )
+    content = extract_message_content(raw_response)
+    parsed = ReceiptExtractionSchema.model_validate_json(content)
+    return parsed, raw_response
+
+
+@shared_task(bind=False)
+def process_receipt_image(receipt_id: str) -> str:
+    """Extract receipt metadata and line items via multimodal LLM and persist atomically."""
+    try:
+        receipt = Receipt.objects.select_related("user").get(pk=receipt_id)
+    except Receipt.DoesNotExist:
+        logger.warning("Receipt %s does not exist; skipping extraction.", receipt_id)
+        return "MISSING"
+
+    try:
+        parsed, raw_payload = extract_receipt_data(receipt)
+
+        with transaction.atomic():
+            receipt.merchant_name = parsed.merchant_name
+            receipt.transaction_date = parsed.transaction_date
+            receipt.total_amount = parsed.total_amount
+            receipt.currency = parsed.currency.upper()
+            receipt.raw_ai_payload = raw_payload
+            receipt.status = Receipt.Status.PROCESSED
+            receipt.save(
+                update_fields=[
+                    "merchant_name",
+                    "transaction_date",
+                    "total_amount",
+                    "currency",
+                    "raw_ai_payload",
+                    "status",
+                ]
+            )
+
+            # Build case-insensitive lookup of existing user categories
+            existing_categories = {
+                cat.name.strip().lower(): cat
+                for cat in Category.objects.filter(user=receipt.user)
+            }
+
+            new_transactions: list[Transaction] = []
+            items = parsed.items
+            if items:
+                for item in items:
+                    cat_name = item.suggested_category.strip() or "Uncategorized"
+                    cat_key = cat_name.lower()
+                    category = existing_categories.get(cat_key)
+                    if category is None:
+                        category = Category.objects.create(
+                            user=receipt.user,
+                            name=cat_name,
+                        )
+                        existing_categories[cat_key] = category
+
+                    new_transactions.append(
+                        Transaction(
+                            user=receipt.user,
+                            receipt=receipt,
+                            category=category,
+                            description=item.description,
+                            amount=item.amount,
+                            transaction_date=parsed.transaction_date,
+                            is_verified=False,
+                        )
+                    )
+            else:
+                # Fallback single transaction when no line items are returned
+                new_transactions.append(
+                    Transaction(
+                        user=receipt.user,
+                        receipt=receipt,
+                        category=None,
+                        description=parsed.merchant_name,
+                        amount=parsed.total_amount,
+                        transaction_date=parsed.transaction_date,
+                        is_verified=False,
+                    )
+                )
+
+            # Clear any stale unverified items before inserting (safe if task retries)
+            Transaction.objects.filter(receipt=receipt, user=receipt.user).delete()
+            Transaction.objects.bulk_create(new_transactions)
+
+        return Receipt.Status.PROCESSED
+    except Exception:
+        logger.exception("Failed to process receipt %s", receipt_id)
+        Receipt.objects.filter(pk=receipt.pk).update(status=Receipt.Status.FAILED)
+        return Receipt.Status.FAILED
+
+
+@shared_task(bind=False)
+def categorize_transactions_batch(user_id: int, transaction_ids: list[int]) -> int:
+    """Assign existing user categories (or Uncategorized) to a batch of transactions via LLM."""
+    if not transaction_ids:
+        return 0
+
+    pending_txs = list(
+        Transaction.objects.filter(
+            user_id=user_id,
+            id__in=transaction_ids,
+            category__isnull=True,
+        ).order_by("id")
+    )
+    if not pending_txs:
+        return 0
+
+    categories = list(Category.objects.filter(user_id=user_id))
+    category_map = {cat.name.strip().lower(): cat for cat in categories}
+    category_names = [cat.name for cat in categories]
+
+    if not category_names:
+        logger.info(
+            "User %s has no categories yet; leaving %s imported transactions uncategorized.",
+            user_id,
+            len(pending_txs),
+        )
+        return 0
+
+    tx_payload = [
+        {
+            "transaction_id": tx.id,
+            "date": tx.transaction_date.isoformat(),
+            "description": tx.description,
+            "amount": str(tx.amount),
+        }
+        for tx in pending_txs
+    ]
+
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                "You are a bookkeeping assistant. Assign each transaction to the single best "
+                f"matching category from this exact list: {', '.join(category_names)}, "
+                "or 'Uncategorized' if none fit."
+            ),
+        },
+        {
+            "role": "user",
+            "content": json.dumps({"transactions": tx_payload}),
+        },
+    ]
+
+    try:
+        raw_response = call_chat_completions(
+            messages,
+            response_schema=BatchCategorizationSchema,
+            temperature=0.0,
+        )
+        content = extract_message_content(raw_response)
+        parsed = BatchCategorizationSchema.model_validate_json(content)
+
+        tx_by_id = {tx.id: tx for tx in pending_txs}
+        to_update: list[Transaction] = []
+        for assignment in parsed.assignments:
+            tx = tx_by_id.get(assignment.transaction_id)
+            if tx is None:
+                continue
+            chosen = assignment.category_name.strip().lower()
+            if chosen == "uncategorized":
+                continue
+            category = category_map.get(chosen)
+            if category is not None:
+                tx.category = category
+                to_update.append(tx)
+
+        if to_update:
+            with transaction.atomic():
+                Transaction.objects.bulk_update(to_update, ["category"])
+        return len(to_update)
+    except Exception:
+        logger.exception(
+            "Failed to categorize transaction batch for user %s (%s rows)",
+            user_id,
+            len(pending_txs),
+        )
+        return 0

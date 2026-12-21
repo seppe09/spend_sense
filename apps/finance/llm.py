@@ -1,0 +1,115 @@
+"""Lightweight OpenAI-compatible HTTP client with structured JSON outputs."""
+
+import base64
+import json
+import mimetypes
+from pathlib import Path
+from typing import Any
+from urllib import error, request
+
+from django.conf import settings
+from pydantic import BaseModel
+
+
+class LLMConfigurationError(RuntimeError):
+    """Raised when required LLM settings are missing."""
+
+
+class LLMRequestError(RuntimeError):
+    """Raised when an LLM API call fails or returns an invalid payload."""
+
+
+def _make_strict_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
+    """Generate a JSON schema from a Pydantic model suitable for structured outputs."""
+    schema = model_cls.model_json_schema()
+
+    def _disallow_extra(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object" and "properties" in node:
+                node.setdefault("additionalProperties", False)
+            for value in node.values():
+                _disallow_extra(value)
+        elif isinstance(node, list):
+            for item in node:
+                _disallow_extra(item)
+
+    _disallow_extra(schema)
+    return schema
+
+
+def call_chat_completions(
+    messages: list[dict[str, Any]],
+    *,
+    response_schema: type[BaseModel] | None = None,
+    tools: list[dict[str, Any]] | None = None,
+    tool_choice: str | None = None,
+    temperature: float = 0.0,
+) -> dict[str, Any]:
+    """Send a chat completion request to the configured OpenAI-compatible endpoint."""
+    api_key = settings.LLM_API_KEY
+    if not api_key:
+        raise LLMConfigurationError("LLM_API_KEY is not configured.")
+
+    payload: dict[str, Any] = {
+        "model": settings.LLM_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+    }
+
+    if response_schema is not None:
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": response_schema.__name__,
+                "schema": _make_strict_schema(response_schema),
+            },
+        }
+
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = tool_choice or "auto"
+
+    url = f"{settings.LLM_BASE_URL}/chat/completions"
+    body = json.dumps(payload).encode("utf-8")
+    req = request.Request(
+        url,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with request.urlopen(req, timeout=settings.LLM_TIMEOUT_SECONDS) as resp:
+            raw_body = resp.read().decode("utf-8")
+    except error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")
+        raise LLMRequestError(f"LLM API returned HTTP {exc.code}: {detail}") from exc
+    except error.URLError as exc:
+        raise LLMRequestError(f"Failed to reach LLM API: {exc.reason}") from exc
+
+    try:
+        return json.loads(raw_body)
+    except json.JSONDecodeError as exc:
+        raise LLMRequestError("LLM API returned non-JSON response.") from exc
+
+
+def extract_message_content(response_data: dict[str, Any]) -> str:
+    """Return the assistant text content from a chat completion response."""
+    try:
+        content = response_data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LLMRequestError(f"Unexpected LLM response shape: {response_data}") from exc
+    if not isinstance(content, str):
+        raise LLMRequestError("LLM response content is not a string.")
+    return content
+
+
+def encode_image_as_data_uri(image_path: Path) -> str:
+    """Read an image file from disk and encode it as a base64 data URI."""
+    mime_type, _ = mimetypes.guess_type(str(image_path))
+    mime_type = mime_type or "image/jpeg"
+    encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    return f"data:{mime_type};base64,{encoded}"
