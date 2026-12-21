@@ -404,7 +404,7 @@ class SpendSenseEndToEndTests(TestCase):
             def __exit__(self, *args):
                 return False
 
-            def read(self):
+            def read(self, n=-1):
                 return json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode("utf-8")
 
         def fake_urlopen(req, timeout=None):
