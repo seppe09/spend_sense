@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Sign up - Spend Sense{% endblock %}
+{% block content %}
+<div class="card" style="max-width: 440px; margin: 2.5rem auto;">
+  <h2 style="margin-top:0;">Create an account</h2>
+  {% if form.non_field_errors %}
+    <div style="color: var(--danger); margin-bottom:0.75rem;">
+      {{ form.non_field_errors|join:", " }}
+    </div>
+  {% endif %}
+  <form method="post">
+    {% csrf_token %}
+    {% for field in form %}
+      <p>
+        <label for="{{ field.id_for_label }}">{{ field.label }}</label><br>
+        {{ field }}
+        {% if field.help_text %}
+          <br><small class="muted">{{ field.help_text }}</small>
+        {% endif %}
+        {% if field.errors %}
+          <br><small style="color:var(--danger);">{{ field.errors|join:", " }}</small>
+        {% endif %}
+      </p>
+    {% endfor %}
+    <button type="submit" class="btn btn-primary" style="width:100%; justify-content:center;">Create account</button>
+  </form>
+  <p class="muted" style="text-align:center; margin-bottom:0; font-size:0.9rem;">
+    Already have an account? <a href="{% url 'login' %}">Log in</a>
+  </p>
+</div>
+{% endblock %}
