@@ -1,6 +1,5 @@
 import json
 import logging
-from pathlib import Path
 
 from celery import shared_task
 from django.db import transaction
@@ -18,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dict]:
     """Call a multimodal vision LLM to extract structured receipt data."""
-    image_uri = encode_image_as_data_uri(Path(receipt.image.path))
+    image_uri = encode_image_as_data_uri(receipt.image)
     existing_categories = list(
         Category.objects.filter(user=receipt.user).values_list("name", flat=True)
     )
@@ -139,7 +138,11 @@ def process_receipt_image(receipt_id: str) -> str:
                 )
 
             # Clear any stale unverified items before inserting (safe if task retries)
-            Transaction.objects.filter(receipt=receipt, user=receipt.user).delete()
+            Transaction.objects.filter(
+                receipt=receipt,
+                user=receipt.user,
+                is_verified=False,
+            ).delete()
             Transaction.objects.bulk_create(new_transactions)
 
         return Receipt.Status.PROCESSED

@@ -27,6 +27,7 @@ class CSVImportResult:
     rows_queued: int
     imported_ids: list[int]
     errors: list[str]
+    income_skipped: int = 0
 
 
 def compute_import_hash(
@@ -53,13 +54,28 @@ def _parse_date(value: str) -> date:
 
 
 def _parse_amount(value: str) -> Decimal:
-    cleaned = value.strip().replace(",", "").replace("$", "")
+    cleaned = value.strip()
+    is_accounting_negative = cleaned.startswith("(") and cleaned.endswith(")")
+    if is_accounting_negative:
+        cleaned = cleaned[1:-1].strip()
+
+    for token in (",", "$", "€", "£", "₹", " "):
+        cleaned = cleaned.replace(token, "")
     if not cleaned:
         raise InvalidOperation("Empty amount")
-    return Decimal(cleaned).quantize(Decimal("0.01"))
+
+    amount = Decimal(cleaned).quantize(Decimal("0.01"))
+    if is_accounting_negative and amount > 0:
+        amount = -amount
+    return amount
 
 
-def parse_and_import_csv(user, uploaded_file) -> CSVImportResult:
+def parse_and_import_csv(
+    user,
+    uploaded_file,
+    *,
+    expenses_negative: bool = False,
+) -> CSVImportResult:
     """Parse a bank CSV file, skip duplicates by SHA-256 import_hash, and insert new rows."""
     raw_bytes = uploaded_file.read()
     try:
@@ -86,6 +102,7 @@ def parse_and_import_csv(user, uploaded_file) -> CSVImportResult:
     candidates: list[tuple[str, date, str, Decimal]] = []
     seen_in_file: set[str] = set()
     duplicates_skipped = 0
+    income_skipped = 0
     errors: list[str] = []
 
     for row_num, row in enumerate(reader, start=2):
@@ -112,6 +129,12 @@ def parse_and_import_csv(user, uploaded_file) -> CSVImportResult:
             errors.append(f"Row {row_num}: invalid amount '{raw_amount}'.")
             continue
 
+        if expenses_negative:
+            if amount > 0:
+                income_skipped += 1
+                continue
+            amount = abs(amount)
+
         row_hash = compute_import_hash(user.id, tx_date, amount, raw_desc)
         if row_hash in seen_in_file:
             duplicates_skipped += 1
@@ -126,6 +149,7 @@ def parse_and_import_csv(user, uploaded_file) -> CSVImportResult:
             rows_queued=0,
             imported_ids=[],
             errors=errors,
+            income_skipped=income_skipped,
         )
 
     candidate_hashes = [item[0] for item in candidates]
@@ -176,6 +200,7 @@ def parse_and_import_csv(user, uploaded_file) -> CSVImportResult:
         rows_queued=len(imported_ids),
         imported_ids=imported_ids,
         errors=errors,
+        income_skipped=income_skipped,
     )
 
 

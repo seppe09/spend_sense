@@ -3,7 +3,6 @@
 import base64
 import json
 import mimetypes
-from pathlib import Path
 from typing import Any
 from urllib import error, request
 
@@ -61,6 +60,7 @@ def call_chat_completions(
             "type": "json_schema",
             "json_schema": {
                 "name": response_schema.__name__,
+                "strict": True,
                 "schema": _make_strict_schema(response_schema),
             },
         }
@@ -107,9 +107,26 @@ def extract_message_content(response_data: dict[str, Any]) -> str:
     return content
 
 
-def encode_image_as_data_uri(image_path: Path) -> str:
-    """Read an image file from disk and encode it as a base64 data URI."""
-    mime_type, _ = mimetypes.guess_type(str(image_path))
+def encode_image_as_data_uri(
+    image_source: Any,
+    filename: str | None = None,
+) -> str:
+    """Read raw image bytes or a Django FieldFile and encode as a base64 data URI.
+
+    Reading through ``image_source.open("rb")`` avoids touching ``.path``, so
+    this works with remote object storage (S3/MinIO) as well as local disk.
+    """
+    if isinstance(image_source, (bytes, bytearray)):
+        raw_bytes = bytes(image_source)
+        guess_name = filename or "image.jpg"
+    elif hasattr(image_source, "open"):
+        with image_source.open("rb") as fh:
+            raw_bytes = fh.read()
+        guess_name = filename or getattr(image_source, "name", "") or "image.jpg"
+    else:
+        raise TypeError("image_source must be raw bytes or a Django FieldFile.")
+
+    mime_type, _ = mimetypes.guess_type(guess_name)
     mime_type = mime_type or "image/jpeg"
-    encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
+    encoded = base64.b64encode(raw_bytes).decode("ascii")
     return f"data:{mime_type};base64,{encoded}"

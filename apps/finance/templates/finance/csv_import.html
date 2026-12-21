@@ -20,6 +20,9 @@
       <ul style="margin:0; padding-left:1.2rem;">
         <li><strong>Rows imported:</strong> {{ summary.rows_imported }}</li>
         <li><strong>Duplicates skipped:</strong> {{ summary.duplicates_skipped }}</li>
+        {% if summary.income_skipped %}
+          <li><strong>Income/deposit rows skipped:</strong> {{ summary.income_skipped }}</li>
+        {% endif %}
         <li><strong>Rows queued for categorization:</strong> {{ summary.rows_queued }} ({{ summary.batches_queued }} batch{{ summary.batches_queued|pluralize:"es" }})</li>
       </ul>
       {% if summary.errors %}
