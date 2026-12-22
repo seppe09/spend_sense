@@ -736,3 +736,53 @@ class SpendSenseEndToEndTests(TestCase):
             today = timezone.localdate()
             for tx in txs:
                 self.assertEqual(tx.transaction_date, today)
+
+    def test_receipt_extraction_captures_tax_and_reconciles_total(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("r.png", _make_png_bytes(), content_type="image/png"),
+            )
+            fake_json = json.dumps(
+                {
+                    "merchant_name": "Corner Market",
+                    "transaction_date": "2026-12-10",
+                    "total_amount": "15.65",
+                    "tax_amount": "1.25",
+                    "tip_amount": "0.00",
+                    "currency": "USD",
+                    "items": [
+                        {
+                            "description": "Sparkling Water",
+                            "amount": "2.15",
+                            "suggested_category": "Groceries",
+                        },
+                        {
+                            "description": "Sandwich",
+                            "amount": "8.75",
+                            "suggested_category": "Dining",
+                        },
+                        {
+                            "description": "Cookies",
+                            "amount": "3.50",
+                            "suggested_category": "Groceries",
+                        },
+                    ],
+                }
+            )
+            fake_resp = {"choices": [{"message": {"content": fake_json}}]}
+            with patch("apps.finance.tasks.call_chat_completions", return_value=fake_resp):
+                result = process_receipt_image(str(receipt.id))
+
+            receipt.refresh_from_db()
+            self.assertEqual(result, Receipt.Status.PROCESSED)
+            self.assertEqual(receipt.total_amount, Decimal("15.65"))
+
+            txs = list(Transaction.objects.filter(receipt=receipt).order_by("id"))
+            self.assertEqual(len(txs), 4)
+            self.assertEqual(
+                [tx.amount for tx in txs],
+                [Decimal("2.15"), Decimal("8.75"), Decimal("3.50"), Decimal("1.25")],
+            )
+            self.assertEqual(sum(tx.amount for tx in txs), Decimal("15.65"))
+            self.assertEqual(txs[-1].description, "Tax")

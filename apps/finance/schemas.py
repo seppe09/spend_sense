@@ -51,7 +51,21 @@ class ReceiptExtractionSchema(BaseModel):
         default=None,
         description="Transaction date in ISO format (YYYY-MM-DD), or null if missing or illegible on the receipt",
     )
-    total_amount: Decimal = Field(..., description="Total amount charged on the receipt")
+    total_amount: Decimal = Field(
+        ...,
+        description=(
+            "Final grand total paid on the receipt "
+            "(including taxes, tips, and fees, minus discounts — NOT the pre-tax subtotal)"
+        ),
+    )
+    tax_amount: Decimal = Field(
+        default=Decimal("0.00"),
+        description="Total tax amount on the receipt, or 0.00 if none",
+    )
+    tip_amount: Decimal = Field(
+        default=Decimal("0.00"),
+        description="Tip or gratuity amount, or 0.00 if none",
+    )
     currency: str = Field(
         default="USD",
         min_length=3,
@@ -88,7 +102,7 @@ class ReceiptExtractionSchema(BaseModel):
                 continue
         return None
 
-    @field_validator("total_amount")
+    @field_validator("total_amount", "tax_amount", "tip_amount")
     @classmethod
     def check_total_amount(cls, value: Decimal) -> Decimal:
         return _validate_finite_decimal(value)

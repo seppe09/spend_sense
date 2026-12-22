@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -28,6 +29,10 @@ def _receipt_detail_context(user, receipt: Receipt) -> dict:
     )
     verified_count = sum(1 for tx in transactions if tx.is_verified)
     total_count = len(transactions)
+    items_total = sum((tx.amount for tx in transactions), Decimal("0.00"))
+    total_mismatch = (
+        receipt.total_amount is not None and items_total != receipt.total_amount
+    )
     return {
         "receipt": receipt,
         "transactions": transactions,
@@ -35,6 +40,8 @@ def _receipt_detail_context(user, receipt: Receipt) -> dict:
         "verified_count": verified_count,
         "total_count": total_count,
         "all_verified": total_count > 0 and verified_count == total_count,
+        "items_total": items_total,
+        "total_mismatch": total_mismatch,
     }
 
 

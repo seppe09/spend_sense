@@ -2,6 +2,14 @@
   <div class="toolbar" style="margin-top:0.5rem;">
     <span class="muted">
       Line items: {{ verified_count }} / {{ total_count }} verified
+      {% if transactions %}
+        &middot; Items total: <strong>{{ receipt.currency }} {{ items_total|floatformat:2 }}</strong>
+        {% if total_mismatch %}
+          <span style="color:#b45309; font-weight:600;" title="Does not match receipt total {{ receipt.currency }} {{ receipt.total_amount|floatformat:2 }}">
+            (mismatch vs {{ receipt.currency }} {{ receipt.total_amount|floatformat:2 }})
+          </span>
+        {% endif %}
+      {% endif %}
     </span>
     {% if transactions %}
       <form

@@ -1,5 +1,6 @@
 import json
 import logging
+from decimal import Decimal
 
 from celery import shared_task
 from django.core.exceptions import ValidationError
@@ -35,8 +36,11 @@ def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dic
             "content": (
                 "You are an accurate receipt OCR and bookkeeping assistant. "
                 "Extract merchant_name, transaction_date (YYYY-MM-DD, or null if the date is missing, "
-                "illegible, or a blank template placeholder), total_amount, "
+                "illegible, or a blank template placeholder), total_amount, tax_amount, tip_amount, "
                 "3-letter currency code, and all line items with suggested_category. "
+                "Put only purchased products/services in items (do not duplicate tax or tip inside items). "
+                "Extract tax_amount and tip_amount into their dedicated fields, and set total_amount to "
+                "the final grand total after tax and tip (not the pre-tax subtotal). "
                 f"{category_hint}"
             ),
         },
@@ -101,28 +105,31 @@ def process_receipt_image(receipt_id: str) -> str:
                 for cat in Category.objects.filter(user=receipt.user)
             }
 
+            def _get_or_create_category(raw_name: str) -> Category:
+                cat_name = (raw_name.strip() or "Uncategorized")[:100]
+                cat_key = cat_name.lower()
+                category = existing_categories.get(cat_key)
+                if category is None:
+                    try:
+                        with transaction.atomic():
+                            category = Category.objects.create(
+                                user=receipt.user,
+                                name=cat_name,
+                            )
+                    except IntegrityError:
+                        category = Category.objects.get(
+                            user=receipt.user,
+                            name__iexact=cat_name,
+                        )
+                    existing_categories[cat_key] = category
+                return category
+
             tx_date = parsed.transaction_date or timezone.localdate()
             new_transactions: list[Transaction] = []
             items = parsed.items
             if items:
                 for item in items:
-                    cat_name = (item.suggested_category.strip() or "Uncategorized")[:100]
-                    cat_key = cat_name.lower()
-                    category = existing_categories.get(cat_key)
-                    if category is None:
-                        try:
-                            with transaction.atomic():
-                                category = Category.objects.create(
-                                    user=receipt.user,
-                                    name=cat_name,
-                                )
-                        except IntegrityError:
-                            category = Category.objects.get(
-                                user=receipt.user,
-                                name__iexact=cat_name,
-                            )
-                        existing_categories[cat_key] = category
-
+                    category = _get_or_create_category(item.suggested_category)
                     new_transactions.append(
                         Transaction(
                             user=receipt.user,
@@ -130,6 +137,39 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=category,
                             description=item.description.strip()[:255] or "Item",
                             amount=item.amount,
+                            transaction_date=tx_date,
+                            is_verified=False,
+                        )
+                    )
+
+                has_tax_item = any("tax" in item.description.lower() for item in items)
+                if parsed.tax_amount > Decimal("0.00") and not has_tax_item:
+                    tax_category = _get_or_create_category("Taxes & Fees")
+                    new_transactions.append(
+                        Transaction(
+                            user=receipt.user,
+                            receipt=receipt,
+                            category=tax_category,
+                            description="Tax",
+                            amount=parsed.tax_amount,
+                            transaction_date=tx_date,
+                            is_verified=False,
+                        )
+                    )
+
+                has_tip_item = any(
+                    "tip" in item.description.lower() or "gratuity" in item.description.lower()
+                    for item in items
+                )
+                if parsed.tip_amount > Decimal("0.00") and not has_tip_item:
+                    tip_category = _get_or_create_category("Taxes & Fees")
+                    new_transactions.append(
+                        Transaction(
+                            user=receipt.user,
+                            receipt=receipt,
+                            category=tip_category,
+                            description="Tip",
+                            amount=parsed.tip_amount,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
