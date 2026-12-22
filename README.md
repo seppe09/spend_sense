@@ -104,6 +104,13 @@ If PostgreSQL is running via `docker compose up -d`:
 uv run python manage.py test
 ```
 
+## CI Pipeline
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main`:
+
+- **`test` job**: Spins up health-checked `postgres:17-alpine` and `redis:7-alpine` services, installs locked dependencies with `uv`, checks for missing migrations (`makemigrations --check --dry-run`), runs `manage.py check`, and executes the full test suite (`manage.py test --buffer`).
+- **`docker` job**: Validates `compose.yml` (`docker compose config --quiet`) and verifies the container image builds (`docker build -t spend-sense:ci .`).
+
 ## Security Notes
 
 - In production (`DJANGO_DEBUG=False`), Django raises `ImproperlyConfigured` on startup if `DJANGO_SECRET_KEY` is still set to the insecure default.
