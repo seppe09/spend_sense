@@ -34,6 +34,26 @@ flowchart LR
 - **Frontend**: Django Templates + HTMX 2.0
 - **LLM Integration**: Zero-extra-dependency OpenAI-compatible HTTP client (`apps/finance/llm.py`) supporting structured JSON outputs, multimodal vision, and tool calling
 
+## Run Everything with Docker
+
+Build and start PostgreSQL, Redis, the Django web app (auto-migrating on startup), and the Celery worker together:
+
+```bash
+cp .env.example .env
+# Update LLM_API_KEY (and LLM_MODEL / LLM_BASE_URL if needed)
+docker compose up --build -d
+```
+
+Open `http://127.0.0.1:8000/accounts/signup/` once the containers are healthy.
+
+Useful commands:
+
+```bash
+docker compose logs -f web worker   # Follow app and Celery logs
+docker compose down                 # Stop containers (keeps volumes)
+docker compose down -v              # Stop containers and remove volumes
+```
+
 ## Local Setup
 
 1. **Copy environment variables**
