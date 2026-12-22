@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_validator
@@ -31,11 +31,26 @@ class ExtractedItem(BaseModel):
         return _validate_finite_decimal(value)
 
 
+_PLACEHOLDER_DATES = {
+    "",
+    "mm/dd/yyyy",
+    "dd/mm/yyyy",
+    "yyyy-mm-dd",
+    "n/a",
+    "unknown",
+    "null",
+    "none",
+}
+
+
 class ReceiptExtractionSchema(BaseModel):
     """Structured extraction output for a receipt image."""
 
     merchant_name: str = Field(..., min_length=1, description="Merchant or store name")
-    transaction_date: date = Field(..., description="Transaction date in ISO format (YYYY-MM-DD)")
+    transaction_date: date | None = Field(
+        default=None,
+        description="Transaction date in ISO format (YYYY-MM-DD), or null if missing or illegible on the receipt",
+    )
     total_amount: Decimal = Field(..., description="Total amount charged on the receipt")
     currency: str = Field(
         default="USD",
@@ -47,6 +62,31 @@ class ReceiptExtractionSchema(BaseModel):
         default_factory=list,
         description="Extracted receipt line items",
     )
+
+    @field_validator("transaction_date", mode="before")
+    @classmethod
+    def sanitize_transaction_date(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        if not isinstance(value, str):
+            return None
+        cleaned = value.strip()
+        if cleaned.lower() in _PLACEHOLDER_DATES:
+            return None
+        try:
+            return date.fromisoformat(cleaned)
+        except ValueError:
+            pass
+        for fmt in ("%m/%d/%Y", "%d/%m/%Y"):
+            try:
+                return datetime.strptime(cleaned, fmt).date()
+            except ValueError:
+                continue
+        return None
 
     @field_validator("total_amount")
     @classmethod

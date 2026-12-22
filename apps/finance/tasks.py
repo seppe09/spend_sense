@@ -4,6 +4,7 @@ import logging
 from celery import shared_task
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from .llm import (
     call_chat_completions,
@@ -33,7 +34,8 @@ def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dic
             "role": "system",
             "content": (
                 "You are an accurate receipt OCR and bookkeeping assistant. "
-                "Extract merchant_name, transaction_date (YYYY-MM-DD), total_amount, "
+                "Extract merchant_name, transaction_date (YYYY-MM-DD, or null if the date is missing, "
+                "illegible, or a blank template placeholder), total_amount, "
                 "3-letter currency code, and all line items with suggested_category. "
                 f"{category_hint}"
             ),
@@ -99,6 +101,7 @@ def process_receipt_image(receipt_id: str) -> str:
                 for cat in Category.objects.filter(user=receipt.user)
             }
 
+            tx_date = parsed.transaction_date or timezone.localdate()
             new_transactions: list[Transaction] = []
             items = parsed.items
             if items:
@@ -127,7 +130,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=category,
                             description=item.description.strip()[:255] or "Item",
                             amount=item.amount,
-                            transaction_date=parsed.transaction_date,
+                            transaction_date=tx_date,
                             is_verified=False,
                         )
                     )
@@ -140,7 +143,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         category=None,
                         description=receipt.merchant_name or "Receipt",
                         amount=parsed.total_amount,
-                        transaction_date=parsed.transaction_date,
+                        transaction_date=tx_date,
                         is_verified=False,
                     )
                 )

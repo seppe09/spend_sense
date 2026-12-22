@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 
 from apps.finance.agent_tools import (
@@ -694,3 +695,44 @@ class SpendSenseEndToEndTests(TestCase):
             Category.objects.filter(user=self.alice, name__iexact="dining").count(),
             1,
         )
+
+    def test_placeholder_receipt_date_uses_fallback_date(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("r.png", _make_png_bytes(), content_type="image/png"),
+            )
+            fake_json = json.dumps(
+                {
+                    "merchant_name": "Template Cafe",
+                    "transaction_date": "MM/DD/YYYY",
+                    "total_amount": "14.25",
+                    "currency": "USD",
+                    "items": [
+                        {
+                            "description": "Espresso",
+                            "amount": "4.25",
+                            "suggested_category": "Dining",
+                        },
+                        {
+                            "description": "Pastry",
+                            "amount": "10.00",
+                            "suggested_category": "Dining",
+                        },
+                    ],
+                }
+            )
+            fake_resp = {"choices": [{"message": {"content": fake_json}}]}
+            with patch("apps.finance.tasks.call_chat_completions", return_value=fake_resp):
+                result = process_receipt_image(str(receipt.id))
+
+            receipt.refresh_from_db()
+            self.assertEqual(result, Receipt.Status.PROCESSED)
+            self.assertEqual(receipt.status, Receipt.Status.PROCESSED)
+            self.assertIsNone(receipt.transaction_date)
+
+            txs = list(Transaction.objects.filter(receipt=receipt))
+            self.assertEqual(len(txs), 2)
+            today = timezone.localdate()
+            for tx in txs:
+                self.assertEqual(tx.transaction_date, today)
