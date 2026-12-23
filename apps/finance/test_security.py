@@ -579,7 +579,8 @@ class SecurityAndEdgeCaseTests(TestCase):
             self.assertEqual(alice_resp.headers.get("Content-Type"), "image/png")
             self.assertEqual(alice_resp.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertIn("private", alice_resp.headers.get("Cache-Control", ""))
-            alice_resp.close()
+            body = b"".join(alice_resp.streaming_content)
+            self.assertTrue(body.startswith(b"\x89PNG"))
 
     def test_rate_limiting_helper_and_assistant_deadline(self):
         from django.core.cache import cache

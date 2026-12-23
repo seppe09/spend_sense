@@ -382,15 +382,19 @@ class SpendSenseEndToEndTests(TestCase):
 
     def test_storage_agnostic_encoding_and_strict_json_schema(self):
         # Raw bytes + filename
-        uri = encode_image_as_data_uri(b"abc", filename="receipt.png")
+        uri = encode_image_as_data_uri(_make_png_bytes(), filename="receipt.png")
         self.assertTrue(uri.startswith("data:image/png;base64,"))
+
+        jpeg_buf = io.BytesIO()
+        Image.new("RGB", (2, 2), color="white").save(jpeg_buf, format="JPEG")
+        jpeg_bytes = jpeg_buf.getvalue()
 
         # Storage-agnostic FieldFile-like object with no .path attribute
         class FakeFieldFile:
             name = "receipts/2026/12/sample.jpg"
 
             def open(self, mode="rb"):
-                return io.BytesIO(b"jpeg-bytes")
+                return io.BytesIO(jpeg_bytes)
 
         uri2 = encode_image_as_data_uri(FakeFieldFile())
         self.assertTrue(uri2.startswith("data:image/jpeg;base64,"))
@@ -414,7 +418,7 @@ class SpendSenseEndToEndTests(TestCase):
 
         with (
             override_settings(LLM_API_KEY="test-key"),
-            patch("apps.finance.llm.request.urlopen", side_effect=fake_urlopen),
+            patch("apps.finance.llm._NO_REDIRECT_OPENER.open", side_effect=fake_urlopen),
         ):
             call_chat_completions(
                 [{"role": "user", "content": "hi"}],
