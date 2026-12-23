@@ -494,3 +494,34 @@ class SecurityAndEdgeCaseTests(TestCase):
         self.assertEqual(resp3.status_code, 200)
         self.assertNotContains(resp3, "Bob Secret Lunch")
         self.assertNotContains(resp3, "Normal Lunch")
+
+    def test_receipt_image_requires_auth_ownership_and_uses_uuid_filename(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile(
+                    "sensitive-grocery-bill.png", _make_png_bytes(), content_type="image/png"
+                ),
+            )
+            self.assertNotIn("sensitive-grocery-bill", receipt.image.name)
+            self.assertRegex(receipt.image.name, r"^receipts/[0-9a-f]{32}\.png$")
+
+            url = reverse("finance:receipt_image", args=[receipt.id])
+            # Anonymous user redirected to login
+            anon_resp = self.client.get(url)
+            self.assertEqual(anon_resp.status_code, 302)
+            self.assertIn(reverse("login"), anon_resp.headers["Location"])
+
+            # Bob cannot read Alice's receipt image
+            self.client.force_login(self.bob)
+            bob_resp = self.client.get(url)
+            self.assertEqual(bob_resp.status_code, 404)
+
+            # Alice can read her own image with nosniff and private cache header
+            self.client.force_login(self.alice)
+            alice_resp = self.client.get(url)
+            self.assertEqual(alice_resp.status_code, 200)
+            self.assertEqual(alice_resp.headers.get("Content-Type"), "image/png")
+            self.assertEqual(alice_resp.headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertIn("private", alice_resp.headers.get("Cache-Control", ""))
+            alice_resp.close()

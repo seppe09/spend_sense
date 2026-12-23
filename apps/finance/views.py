@@ -1,12 +1,13 @@
 from datetime import date
 from decimal import Decimal
+import mimetypes
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_http_methods, require_POST
 
@@ -91,6 +92,36 @@ def receipt_detail(request, receipt_id):
         context["is_polling"] = True
         return render(request, "finance/partials/receipt_review_panel.html", context)
     return render(request, "finance/receipt_detail.html", context)
+
+
+_SAFE_RECEIPT_MIME_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+}
+
+
+@login_required
+def receipt_image(request, receipt_id):
+    """Stream a receipt image only to its owning authenticated user."""
+    receipt = get_object_or_404(
+        Receipt.objects.filter(user=request.user),
+        pk=receipt_id,
+    )
+    if not receipt.image:
+        raise Http404("Receipt image not found.")
+    try:
+        fh = receipt.image.open("rb")
+    except OSError as exc:
+        raise Http404("Receipt image not found.") from exc
+    guessed, _ = mimetypes.guess_type(receipt.image.name)
+    content_type = guessed if guessed in _SAFE_RECEIPT_MIME_TYPES else "application/octet-stream"
+    response = FileResponse(fh, content_type=content_type)
+    response["Content-Disposition"] = "inline"
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, max-age=3600"
+    return response
 
 
 @login_required

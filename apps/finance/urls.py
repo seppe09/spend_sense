@@ -8,6 +8,7 @@ urlpatterns = [
     path("", views.receipt_list, name="receipt_list"),
     path("receipts/upload/", views.receipt_upload, name="receipt_upload"),
     path("receipts/<uuid:receipt_id>/", views.receipt_detail, name="receipt_detail"),
+    path("receipts/<uuid:receipt_id>/image/", views.receipt_image, name="receipt_image"),
     path(
         "receipts/<uuid:receipt_id>/verify-all/",
         views.receipt_verify_all,

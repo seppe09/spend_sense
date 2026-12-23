@@ -1,8 +1,17 @@
 import uuid
+from pathlib import Path
 
 from django.conf import settings
 from django.db import models
 from django.db.models.functions import Lower
+
+
+def receipt_image_upload_to(instance, filename: str) -> str:
+    """Store uploaded receipt images under random UUID filenames."""
+    ext = Path(filename).suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+        ext = ".bin"
+    return f"receipts/{uuid.uuid4().hex}{ext}"
 
 
 class Category(models.Model):
@@ -51,7 +60,7 @@ class Receipt(models.Model):
         on_delete=models.CASCADE,
         related_name="receipts",
     )
-    image = models.ImageField(upload_to="receipts/%Y/%m/")
+    image = models.ImageField(upload_to=receipt_image_upload_to)
     merchant_name = models.CharField(max_length=255, blank=True, default="")
     transaction_date = models.DateField(null=True, blank=True)
     total_amount = models.DecimalField(
