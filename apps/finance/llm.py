@@ -29,6 +29,16 @@ class LLMRequestError(RuntimeError):
     """Raised when an LLM API call fails or returns an invalid payload."""
 
 
+class _NoRedirectHandler(request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so Bearer tokens and payloads are never forwarded."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise LLMRequestError(f"LLM API returned unexpected redirect (HTTP {code}).")
+
+
+_NO_REDIRECT_OPENER = request.build_opener(_NoRedirectHandler())
+
+
 def _make_strict_schema(model_cls: type[BaseModel]) -> dict[str, Any]:
     """Generate a JSON schema from a Pydantic model suitable for structured outputs."""
     schema = model_cls.model_json_schema()
@@ -86,8 +96,10 @@ def call_chat_completions(
 
     url = f"{settings.LLM_BASE_URL}/chat/completions"
     parsed_url = parse.urlparse(url)
-    if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
-        raise LLMConfigurationError("LLM_BASE_URL must be a valid http:// or https:// URL.")
+    allowed_schemes = ("http", "https") if settings.DEBUG else ("https",)
+    if parsed_url.scheme not in allowed_schemes or not parsed_url.netloc:
+        scheme_hint = "http:// or https://" if settings.DEBUG else "https://"
+        raise LLMConfigurationError(f"LLM_BASE_URL must be a valid {scheme_hint} URL.")
 
     body = json.dumps(payload).encode("utf-8")
     req = request.Request(
@@ -101,7 +113,7 @@ def call_chat_completions(
     )
 
     try:
-        with request.urlopen(req, timeout=settings.LLM_TIMEOUT_SECONDS) as resp:
+        with _NO_REDIRECT_OPENER.open(req, timeout=settings.LLM_TIMEOUT_SECONDS) as resp:
             raw_chunk = resp.read(MAX_LLM_RESPONSE_BYTES + 1)
             if len(raw_chunk) > MAX_LLM_RESPONSE_BYTES:
                 raise LLMRequestError("LLM API response exceeded maximum allowed size.")

@@ -291,6 +291,12 @@ class SecurityAndEdgeCaseTests(TestCase):
             with self.assertRaises(LLMConfigurationError):
                 call_chat_completions([{"role": "user", "content": "hi"}])
 
+        with override_settings(
+            DEBUG=False, LLM_API_KEY="secret", LLM_BASE_URL="http://api.example.com/v1"
+        ):
+            with self.assertRaises(LLMConfigurationError):
+                call_chat_completions([{"role": "user", "content": "hi"}])
+
         class HugeResp:
             def __enter__(self):
                 return self
@@ -303,7 +309,7 @@ class SecurityAndEdgeCaseTests(TestCase):
 
         with (
             override_settings(LLM_API_KEY="secret", LLM_BASE_URL="https://api.example.com/v1"),
-            patch("apps.finance.llm.request.urlopen", return_value=HugeResp()),
+            patch("apps.finance.llm._NO_REDIRECT_OPENER.open", return_value=HugeResp()),
         ):
             with self.assertRaises(LLMRequestError):
                 call_chat_completions([{"role": "user", "content": "hi"}])
