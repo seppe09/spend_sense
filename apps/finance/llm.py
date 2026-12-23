@@ -47,6 +47,7 @@ def call_chat_completions(
     tools: list[dict[str, Any]] | None = None,
     tool_choice: str | None = None,
     temperature: float = 0.0,
+    max_tokens: int | None = 2048,
 ) -> dict[str, Any]:
     """Send a chat completion request to the configured OpenAI-compatible endpoint."""
     api_key = settings.LLM_API_KEY
@@ -58,6 +59,8 @@ def call_chat_completions(
         "messages": messages,
         "temperature": temperature,
     }
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
 
     if response_schema is not None:
         payload["response_format"] = {

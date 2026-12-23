@@ -4,6 +4,7 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, field_validator
 
 MAX_AMOUNT_ABS = Decimal("10000000000")  # fits DecimalField(max_digits=12, decimal_places=2)
+MAX_EXTRACTED_ITEMS = 200
 
 
 def _validate_finite_decimal(value: Decimal) -> Decimal:
@@ -74,6 +75,7 @@ class ReceiptExtractionSchema(BaseModel):
     )
     items: list[ExtractedItem] = Field(
         default_factory=list,
+        max_length=MAX_EXTRACTED_ITEMS,
         description="Extracted receipt line items",
     )
 
