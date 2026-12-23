@@ -15,6 +15,7 @@ from .assistant import MAX_QUESTION_LENGTH, run_budget_assistant
 from .csv_import import CSVImportError, chunk_ids, parse_and_import_csv
 from .forms import CategoryForm, CSVUploadForm, ReceiptUploadForm, TransactionEditForm
 from .models import Category, Receipt, Transaction
+from .ratelimit import is_rate_limited
 from .tasks import categorize_transactions_batch, process_receipt_image
 
 
@@ -62,6 +63,14 @@ def receipt_list(request):
 @require_http_methods(["GET", "POST"])
 def receipt_upload(request):
     if request.method == "POST":
+        if is_rate_limited("receipt_upload", request.user.id, limit=20, window_seconds=3600):
+            messages.error(request, "Too many receipt uploads. Please try again later.")
+            return render(
+                request,
+                "finance/receipt_upload.html",
+                {"form": ReceiptUploadForm()},
+                status=429,
+            )
         form = ReceiptUploadForm(request.POST, request.FILES)
         if form.is_valid():
             receipt = form.save(commit=False)
@@ -393,6 +402,14 @@ def receipt_verify_all(request, receipt_id):
 def csv_import(request):
     summary = None
     if request.method == "POST":
+        if is_rate_limited("csv_import", request.user.id, limit=10, window_seconds=3600):
+            messages.error(request, "Too many CSV imports. Please try again later.")
+            return render(
+                request,
+                "finance/csv_import.html",
+                {"form": CSVUploadForm(), "summary": None},
+                status=429,
+            )
         form = CSVUploadForm(request.POST, request.FILES)
         if form.is_valid():
             try:
@@ -454,6 +471,17 @@ def budget_assistant_ask(request):
                 "error": f"Question is too long (maximum {MAX_QUESTION_LENGTH} characters).",
             },
             status=400 if _is_htmx(request) else 200,
+        )
+
+    if is_rate_limited("assistant_ask", request.user.id, limit=20, window_seconds=600):
+        return render(
+            request,
+            "finance/partials/chat_exchange.html",
+            {
+                "question": "",
+                "error": "Too many assistant requests. Please wait a few minutes and try again.",
+            },
+            status=429,
         )
 
     reply = run_budget_assistant(request.user, question)

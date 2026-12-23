@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -12,6 +13,7 @@ from .llm import LLMConfigurationError, LLMRequestError, call_chat_completions
 
 logger = logging.getLogger(__name__)
 MAX_QUESTION_LENGTH = 2000
+MAX_ASSISTANT_SECONDS = 30.0
 
 
 @dataclass
@@ -54,9 +56,15 @@ def run_budget_assistant(
     ]
 
     tools_used: list[str] = []
+    deadline = time.monotonic() + MAX_ASSISTANT_SECONDS
 
     try:
         for _ in range(max_iterations):
+            if time.monotonic() >= deadline:
+                return AssistantReply(
+                    answer="The assistant timed out before finishing. Please try a simpler question.",
+                    tools_used=tools_used,
+                )
             response = call_chat_completions(
                 messages,
                 tools=TOOL_SCHEMAS,

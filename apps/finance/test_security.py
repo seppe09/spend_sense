@@ -562,3 +562,16 @@ class SecurityAndEdgeCaseTests(TestCase):
             self.assertEqual(alice_resp.headers.get("X-Content-Type-Options"), "nosniff")
             self.assertIn("private", alice_resp.headers.get("Cache-Control", ""))
             alice_resp.close()
+
+    def test_rate_limiting_helper_and_assistant_deadline(self):
+        from django.core.cache import cache
+        from apps.finance.ratelimit import is_rate_limited
+
+        cache.clear()
+        self.assertFalse(is_rate_limited("test_bucket", "u1", limit=2, window_seconds=60))
+        self.assertFalse(is_rate_limited("test_bucket", "u1", limit=2, window_seconds=60))
+        self.assertTrue(is_rate_limited("test_bucket", "u1", limit=2, window_seconds=60))
+
+        with patch("apps.finance.assistant.MAX_ASSISTANT_SECONDS", 0.0):
+            reply = run_budget_assistant(self.alice, "How much did I spend?")
+        self.assertIn("timed out", reply.answer.lower())
