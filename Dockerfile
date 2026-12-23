@@ -15,7 +15,12 @@ RUN uv sync --locked --no-install-project
 # 2. Copy the rest of the application
 COPY . .
 
-# 3. Run as a dedicated non-root user
+# 3. Collect static assets for WhiteNoise at build time
+RUN DJANGO_DEBUG=False \
+    DJANGO_SECRET_KEY=build-time-only-not-used-at-runtime-0123456789abcdef \
+    python manage.py collectstatic --noinput
+
+# 4. Run as a dedicated non-root user
 RUN groupadd --system app \
     && useradd --system --gid app --home-dir /app --no-create-home app \
     && mkdir -p /app/media \
@@ -24,3 +29,5 @@ RUN groupadd --system app \
 USER app
 
 EXPOSE 8000
+
+CMD ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "60"]

@@ -594,3 +594,8 @@ class SecurityAndEdgeCaseTests(TestCase):
         with patch("apps.finance.assistant.MAX_ASSISTANT_SECONDS", 0.0):
             reply = run_budget_assistant(self.alice, "How much did I spend?")
         self.assertIn("timed out", reply.answer.lower())
+
+    def test_healthz_endpoint(self):
+        resp = self.client.get(reverse("healthz"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok"})
