@@ -182,6 +182,14 @@ class SecurityAndEdgeCaseTests(TestCase):
         form_svg = ReceiptUploadForm(files={"image": svg})
         self.assertFalse(form_svg.is_valid())
 
+        # Reject SVG renamed to .png
+        fake_png = SimpleUploadedFile(
+            "evil.png", b"<svg onload=alert(1)></svg>", content_type="image/png"
+        )
+        self.assertFalse(ReceiptUploadForm(files={"image": fake_png}).is_valid())
+        with self.assertRaises(ValueError):
+            encode_image_as_data_uri(b"<svg onload=alert(1)></svg>", filename="evil.png")
+
         # Reject oversized receipt image
         big_png = SimpleUploadedFile(
             "big.png", _make_png_bytes(), content_type="image/png"

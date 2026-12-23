@@ -1,13 +1,21 @@
 """Lightweight OpenAI-compatible HTTP client with structured JSON outputs."""
 
 import base64
+import io
 import json
-import mimetypes
 from typing import Any
 from urllib import error, parse, request
 
 from django.conf import settings
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel
+
+_FORMAT_TO_MIME = {
+    "JPEG": "image/jpeg",
+    "PNG": "image/png",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
 
 MAX_LLM_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MB
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -144,7 +152,13 @@ def encode_image_as_data_uri(
     else:
         raise TypeError("image_source must be raw bytes or a Django FieldFile.")
 
-    mime_type, _ = mimetypes.guess_type(guess_name)
-    mime_type = mime_type or "image/jpeg"
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img_format = (img.format or "").upper()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Image data is invalid or corrupted.") from exc
+    mime_type = _FORMAT_TO_MIME.get(img_format)
+    if not mime_type:
+        raise ValueError(f"Unsupported image format: {img_format or 'unknown'}.")
     encoded = base64.b64encode(raw_bytes).decode("ascii")
     return f"data:{mime_type};base64,{encoded}"

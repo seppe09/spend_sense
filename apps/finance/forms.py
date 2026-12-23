@@ -2,11 +2,15 @@ from decimal import Decimal
 from pathlib import Path
 
 from django import forms
+from PIL import Image, UnidentifiedImageError
 
 from .models import Category, Receipt, Transaction
 
 ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+ALLOWED_IMAGE_FORMATS = {"JPEG", "PNG", "WEBP", "GIF"}
 MAX_RECEIPT_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_RECEIPT_IMAGE_DIMENSION = 4096
+MAX_RECEIPT_IMAGE_PIXELS = 16_000_000
 MAX_CSV_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
@@ -14,7 +18,7 @@ class ReceiptUploadForm(forms.ModelForm):
     class Meta:
         model = Receipt
         fields = ("image",)
-        widgets = {
+        widgets = {  # noqa: RUF012
             "image": forms.ClearableFileInput(
                 attrs={"accept": "image/*", "class": "file-input"}
             )
@@ -29,6 +33,28 @@ class ReceiptUploadForm(forms.ModelForm):
             )
         if uploaded.size > MAX_RECEIPT_UPLOAD_BYTES:
             raise forms.ValidationError("Image file must be 10 MB or smaller.")
+        try:
+            uploaded.seek(0)
+            with Image.open(uploaded) as img:
+                img_format = (img.format or "").upper()
+                width, height = img.size
+            uploaded.seek(0)
+        except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+            raise forms.ValidationError(
+                "Uploaded file is not a valid image."
+            ) from exc
+        if img_format not in ALLOWED_IMAGE_FORMATS:
+            raise forms.ValidationError(
+                "Unsupported image format. Please upload a JPG, PNG, WebP, or GIF."
+            )
+        if (
+            width > MAX_RECEIPT_IMAGE_DIMENSION
+            or height > MAX_RECEIPT_IMAGE_DIMENSION
+            or width * height > MAX_RECEIPT_IMAGE_PIXELS
+        ):
+            raise forms.ValidationError(
+                "Image dimensions are too large (maximum 4096x4096 pixels)."
+            )
         return uploaded
 
 
@@ -36,7 +62,7 @@ class TransactionEditForm(forms.ModelForm):
     class Meta:
         model = Transaction
         fields = ("description", "amount", "category")
-        widgets = {
+        widgets = {  # noqa: RUF012
             "description": forms.TextInput(attrs={"class": "input", "required": True}),
             "amount": forms.NumberInput(
                 attrs={"class": "input input-num", "step": "0.01", "required": True}
@@ -91,7 +117,7 @@ class CategoryForm(forms.ModelForm):
     class Meta:
         model = Category
         fields = ("name", "monthly_budget")
-        widgets = {
+        widgets = {  # noqa: RUF012
             "name": forms.TextInput(
                 attrs={"class": "input", "placeholder": "e.g. Dining", "required": True}
             ),
@@ -119,7 +145,9 @@ class CategoryForm(forms.ModelForm):
             if self.instance.pk:
                 qs = qs.exclude(pk=self.instance.pk)
             if qs.exists():
-                raise forms.ValidationError("You already have a category with this name.")
+                raise forms.ValidationError(
+                    "You already have a category with this name."
+                )
         return name
 
     def clean_monthly_budget(self):
