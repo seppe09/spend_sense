@@ -119,8 +119,7 @@ def call_chat_completions(
                 raise LLMRequestError("LLM API response exceeded maximum allowed size.")
             raw_body = raw_chunk.decode("utf-8")
     except error.HTTPError as exc:
-        detail = exc.read(4096).decode("utf-8", errors="replace")
-        raise LLMRequestError(f"LLM API returned HTTP {exc.code}: {detail}") from exc
+        raise LLMRequestError(f"LLM API returned HTTP {exc.code}.") from exc
     except error.URLError as exc:
         raise LLMRequestError(f"Failed to reach LLM API: {exc.reason}") from exc
 

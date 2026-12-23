@@ -24,7 +24,7 @@ class ReceiptAdmin(admin.ModelAdmin):
     )
     list_filter = ("status", "currency", "transaction_date", "created_at")
     search_fields = ("merchant_name", "user__email", "user__username", "id")
-    readonly_fields = ("id", "created_at")
+    readonly_fields = ("id", "raw_ai_payload", "created_at")
 
 
 @admin.register(Transaction)
