@@ -5,7 +5,7 @@ import mimetypes
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -296,15 +296,20 @@ def category_create(request):
     if form.is_valid():
         category = form.save(commit=False)
         category.user = request.user
-        category.save()
-        if _is_htmx(request):
-            return render(
-                request,
-                "finance/partials/category_table.html",
-                _category_table_context(request.user),
-            )
-        messages.success(request, f"Category '{category.name}' created.")
-        return redirect("finance:category_list")
+        try:
+            with transaction.atomic():
+                category.save()
+        except IntegrityError:
+            form.add_error("name", "You already have a category with this name.")
+        else:
+            if _is_htmx(request):
+                return render(
+                    request,
+                    "finance/partials/category_table.html",
+                    _category_table_context(request.user),
+                )
+            messages.success(request, f"Category '{category.name}' created.")
+            return redirect("finance:category_list")
 
     if _is_htmx(request):
         return render(
@@ -332,14 +337,19 @@ def category_edit(request, category_id):
         if form.is_valid():
             updated = form.save(commit=False)
             updated.user = request.user
-            updated.save()
-            if _is_htmx(request):
-                return render(
-                    request,
-                    "finance/partials/category_row.html",
-                    {"category": updated},
-                )
-            return redirect("finance:category_list")
+            try:
+                with transaction.atomic():
+                    updated.save()
+            except IntegrityError:
+                form.add_error("name", "You already have a category with this name.")
+            else:
+                if _is_htmx(request):
+                    return render(
+                        request,
+                        "finance/partials/category_row.html",
+                        {"category": updated},
+                    )
+                return redirect("finance:category_list")
         return render(
             request,
             "finance/partials/category_edit_row.html",
