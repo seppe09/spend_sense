@@ -15,4 +15,12 @@ RUN uv sync --locked --no-install-project
 # 2. Copy the rest of the application
 COPY . .
 
+# 3. Run as a dedicated non-root user
+RUN groupadd --system app \
+    && useradd --system --gid app --home-dir /app --no-create-home app \
+    && mkdir -p /app/media \
+    && chown -R app:app /app
+
+USER app
+
 EXPOSE 8000

@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-spend_sense}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-spend_sense}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -21,13 +21,13 @@ services:
     image: redis:7-alpine
     container_name: spend_sense_redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-dev-redis-change-me}"]
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${REDIS_PASSWORD:-dev-redis-change-me} redis-cli ping"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -36,6 +36,7 @@ services:
     build: .
     container_name: spend_sense_web
     restart: unless-stopped
+    # Note: for production deployments, override with a WSGI/ASGI server (e.g. gunicorn).
     command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
     ports:
       - "8000:8000"
@@ -43,12 +44,12 @@ services:
       - path: .env
         required: false
     environment:
-      DJANGO_DEBUG: ${DJANGO_DEBUG:-True}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
       DATABASE_URL: postgres://${POSTGRES_USER:-spend_sense}:${POSTGRES_PASSWORD:-spend_sense}@db:5432/${POSTGRES_DB:-spend_sense}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/1
     volumes:
       - media_data:/app/media
     depends_on:
@@ -66,11 +67,11 @@ services:
       - path: .env
         required: false
     environment:
-      DJANGO_DEBUG: ${DJANGO_DEBUG:-True}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
       DATABASE_URL: postgres://${POSTGRES_USER:-spend_sense}:${POSTGRES_PASSWORD:-spend_sense}@db:5432/${POSTGRES_DB:-spend_sense}
-      REDIS_URL: redis://redis:6379/0
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      REDIS_URL: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:-dev-redis-change-me}@redis:6379/1
     volumes:
       - media_data:/app/media
     depends_on:
