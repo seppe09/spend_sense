@@ -171,6 +171,10 @@ class SecurityAndEdgeCaseTests(TestCase):
         self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
         self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(resp.headers.get("Referrer-Policy"), "same-origin")
+        csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertContains(resp, 'integrity="sha384-')
 
     def test_file_upload_validation_and_size_limits(self):
         # Reject SVG disguised as image

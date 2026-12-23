@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Spend Sense{% endblock %}</title>
-  <script src="https://unpkg.com/htmx.org@2.0.4" defer></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" integrity="sha384-HGfztofotfshcF7+8n44JQL2oJmowVChPTg48S+jvZoztPfvwD79OC/LTtG6dMp+" crossorigin="anonymous" defer></script>
   <style>
     :root {
       --bg: #f6f7f9;
@@ -185,7 +185,7 @@
   </main>
   <script>
     document.addEventListener("htmx:beforeSwap", function (evt) {
-      if (evt.detail.xhr.status === 400 || evt.detail.xhr.status === 422) {
+      if (evt.detail.xhr.status === 400 || evt.detail.xhr.status === 422 || evt.detail.xhr.status === 429) {
         evt.detail.shouldSwap = true;
         evt.detail.isError = false;
       }
