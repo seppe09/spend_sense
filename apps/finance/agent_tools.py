@@ -26,7 +26,7 @@ def _coerce_int(value: Any, *, default: int, name: str) -> int:
     if value is None:
         return default
     if isinstance(value, bool):
-        raise ValueError(f"Invalid integer for '{name}': boolean is not allowed.")
+        raise ValueError(f"Invalid integer for {name}: boolean is not allowed.")  # noqa: TRY004
     return int(value)
 
 
@@ -356,6 +356,8 @@ def execute_tool_call(user, name: str, raw_arguments: str | dict[str, Any]) -> A
         return func(user=user, **sanitized)
     except ValueError as exc:
         return {"error": str(exc)}
-    except Exception:  # noqa: BLE001
-        logger.exception("Unexpected error executing tool '%s' for user %s", name, user.id)
+    except Exception:
+        logger.exception(
+            "Unexpected error executing tool '%s' for user %s", name, user.id
+        )
         return {"error": "Unable to complete that data query."}
