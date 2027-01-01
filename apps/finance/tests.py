@@ -790,3 +790,24 @@ class SpendSenseEndToEndTests(TestCase):
             )
             self.assertEqual(sum(tx.amount for tx in txs), Decimal("15.65"))
             self.assertEqual(txs[-1].description, "Tax")
+
+    def test_failed_receipt_list_label(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("f.png", _make_png_bytes(), content_type="image/png"),
+                merchant_name="",
+                status=Receipt.Status.FAILED,
+            )
+            Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("p.png", _make_png_bytes(), content_type="image/png"),
+                merchant_name="",
+                status=Receipt.Status.PENDING,
+            )
+            self.client.force_login(self.alice)
+            resp = self.client.get(reverse("finance:receipt_list"))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "Extraction failed")
+            self.assertContains(resp, "Processing...")
+

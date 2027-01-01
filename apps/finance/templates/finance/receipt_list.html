@@ -22,7 +22,17 @@
       <tbody>
         {% for receipt in receipts %}
           <tr>
-            <td>{{ receipt.merchant_name|default:"Processing..." }}</td>
+            <td>
+              {% if receipt.merchant_name %}
+                {{ receipt.merchant_name }}
+              {% elif receipt.status == "PENDING" %}
+                Processing...
+              {% elif receipt.status == "FAILED" %}
+                Extraction failed
+              {% else %}
+                Untitled Receipt
+              {% endif %}
+            </td>
             <td>{{ receipt.transaction_date|default:"—" }}</td>
             <td class="num">
               {% if receipt.total_amount is not None %}
