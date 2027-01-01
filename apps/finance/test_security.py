@@ -608,3 +608,24 @@ class SecurityAndEdgeCaseTests(TestCase):
         self.assertNotIn("super-secret-value", str(ctx.exception))
         self.assertEqual(str(ctx.exception), "Unexpected LLM response shape.")
 
+    def test_get_client_ip_trusted_proxies(self):
+        from django.test import RequestFactory
+        from apps.finance.ratelimit import get_client_ip
+
+        rf = RequestFactory()
+        req = rf.get(
+            "/",
+            REMOTE_ADDR="10.0.0.2",
+            HTTP_X_FORWARDED_FOR="198.51.100.99, 203.0.113.5, 10.0.0.1",
+        )
+        with override_settings(TRUSTED_PROXY_COUNT=0):
+            self.assertEqual(get_client_ip(req), "10.0.0.2")
+        with override_settings(TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(get_client_ip(req), "10.0.0.1")
+        with override_settings(TRUSTED_PROXY_COUNT=2):
+            self.assertEqual(get_client_ip(req), "203.0.113.5")
+        bad_req = rf.get("/", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="not-an-ip")
+        with override_settings(TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(get_client_ip(bad_req), "10.0.0.2")
+
+
