@@ -134,7 +134,7 @@ def extract_message_content(response_data: dict[str, Any]) -> str:
     try:
         content = response_data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise LLMRequestError(f"Unexpected LLM response shape: {response_data}") from exc
+        raise LLMRequestError("Unexpected LLM response shape.") from exc
     if not isinstance(content, str):
         raise LLMRequestError("LLM response content is not a string.")
     return content

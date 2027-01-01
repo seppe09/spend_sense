@@ -599,3 +599,12 @@ class SecurityAndEdgeCaseTests(TestCase):
         resp = self.client.get(reverse("healthz"))
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {"status": "ok"})
+
+    def test_extract_message_content_omits_raw_payload(self):
+        from apps.finance.llm import extract_message_content
+
+        with self.assertRaises(LLMRequestError) as ctx:
+            extract_message_content({"error": {"secret": "super-secret-value"}})
+        self.assertNotIn("super-secret-value", str(ctx.exception))
+        self.assertEqual(str(ctx.exception), "Unexpected LLM response shape.")
+
