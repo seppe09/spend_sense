@@ -61,8 +61,11 @@ class ReceiptUploadForm(forms.ModelForm):
 class TransactionEditForm(forms.ModelForm):
     class Meta:
         model = Transaction
-        fields = ("description", "amount", "category")
+        fields = ("transaction_date", "description", "amount", "category")
         widgets = {  # noqa: RUF012
+            "transaction_date": forms.DateInput(
+                attrs={"type": "date", "class": "input", "required": True}
+            ),
             "description": forms.TextInput(attrs={"class": "input", "required": True}),
             "amount": forms.NumberInput(
                 attrs={"class": "input input-num", "step": "0.01", "required": True}
@@ -72,12 +75,21 @@ class TransactionEditForm(forms.ModelForm):
 
     def __init__(self, *args, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["transaction_date"].required = False
         self.fields["category"].required = False
         self.fields["category"].empty_label = "Uncategorized"
         if user is not None:
             self.fields["category"].queryset = Category.objects.filter(user=user)
         else:
             self.fields["category"].queryset = Category.objects.none()
+
+    def clean_transaction_date(self):
+        tx_date = self.cleaned_data.get("transaction_date")
+        if tx_date is None:
+            if self.instance and self.instance.pk and self.instance.transaction_date:
+                return self.instance.transaction_date
+            raise forms.ValidationError("Transaction date is required.")
+        return tx_date
 
     def clean_description(self):
         description = self.cleaned_data["description"].strip()

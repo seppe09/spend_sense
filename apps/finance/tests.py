@@ -907,6 +907,32 @@ class SpendSenseEndToEndTests(TestCase):
         self.client.force_login(self.bob)
         self.assertEqual(self.client.post(url).status_code, 404)
 
+    def test_transaction_edit_date(self):
+        tx = Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Mistyped Date Lunch",
+            amount=Decimal("12.00"),
+            transaction_date=date(2026, 12, 1),
+        )
+        self.client.force_login(self.alice)
+        resp = self.client.post(
+            reverse("finance:transaction_edit", args=[tx.id]) + "?context=list",
+            {
+                "context": "list",
+                "transaction_date": "2026-11-28",
+                "description": "Corrected Lunch",
+                "amount": "12.00",
+                "category": self.cat_dining.id,
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(resp.status_code, 200)
+        tx.refresh_from_db()
+        self.assertEqual(tx.transaction_date, date(2026, 11, 28))
+        self.assertEqual(tx.description, "Corrected Lunch")
+
+
 
 
 
