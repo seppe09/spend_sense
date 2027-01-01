@@ -814,3 +814,44 @@ class SpendSenseEndToEndTests(TestCase):
             self.assertContains(resp, "Extraction failed")
             self.assertContains(resp, "Processing...")
 
+    def test_tax_and_tip_word_boundary_matching(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("r2.png", _make_png_bytes(), content_type="image/png"),
+            )
+            fake_json = json.dumps(
+                {
+                    "merchant_name": "City Travel & Shop",
+                    "transaction_date": "2026-12-12",
+                    "total_amount": "33.00",
+                    "tax_amount": "2.00",
+                    "tip_amount": "3.00",
+                    "currency": "USD",
+                    "items": [
+                        {
+                            "description": "Taxi fare",
+                            "amount": "18.00",
+                            "suggested_category": "Transport",
+                        },
+                        {
+                            "description": "Multiple pack socks",
+                            "amount": "10.00",
+                            "suggested_category": "Shopping",
+                        },
+                    ],
+                }
+            )
+            fake_resp = {"choices": [{"message": {"content": fake_json}}]}
+            with patch("apps.finance.tasks.call_chat_completions", return_value=fake_resp):
+                result = process_receipt_image(str(receipt.id))
+
+            self.assertEqual(result, Receipt.Status.PROCESSED)
+            descs = list(
+                Transaction.objects.filter(receipt=receipt)
+                .order_by("id")
+                .values_list("description", flat=True)
+            )
+            self.assertEqual(descs, ["Taxi fare", "Multiple pack socks", "Tax", "Tip"])
+
+

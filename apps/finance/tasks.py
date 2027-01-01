@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from decimal import Decimal
 
 from celery import shared_task
@@ -17,6 +18,8 @@ from .schemas import BatchCategorizationSchema, ReceiptExtractionSchema
 
 logger = logging.getLogger(__name__)
 MAX_NEW_CATEGORIES_PER_RECEIPT = 25
+_TAX_ITEM_RE = re.compile(r"\btax(?:es)?\b", re.IGNORECASE)
+_TIP_ITEM_RE = re.compile(r"\b(?:tips?|gratuity)\b", re.IGNORECASE)
 
 
 def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dict]:
@@ -152,7 +155,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         )
                     )
 
-                has_tax_item = any("tax" in item.description.lower() for item in items)
+                has_tax_item = any(_TAX_ITEM_RE.search(item.description) for item in items)
                 if parsed.tax_amount > Decimal("0.00") and not has_tax_item:
                     tax_category = _get_or_create_category("Taxes & Fees")
                     new_transactions.append(
@@ -167,10 +170,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         )
                     )
 
-                has_tip_item = any(
-                    "tip" in item.description.lower() or "gratuity" in item.description.lower()
-                    for item in items
-                )
+                has_tip_item = any(_TIP_ITEM_RE.search(item.description) for item in items)
                 if parsed.tip_amount > Decimal("0.00") and not has_tip_item:
                     tip_category = _get_or_create_category("Taxes & Fees")
                     new_transactions.append(
