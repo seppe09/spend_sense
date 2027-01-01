@@ -2,14 +2,24 @@
 {% block title %}Budget Assistant - Spend Sense{% endblock %}
 {% block content %}
 <div class="card" style="max-width: 780px; margin: 1rem auto;">
-  <h1 style="margin-top:0; font-size:1.45rem;">Budget Assistant</h1>
+  <div class="toolbar" style="margin-bottom:0.5rem;">
+    <h1 style="margin:0; font-size:1.45rem;">Budget Assistant</h1>
+    <form method="post" action="{% url 'finance:budget_assistant_clear' %}" style="margin:0;">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-sm">Clear chat</button>
+    </form>
+  </div>
   <p class="muted" style="margin-top:0;">
     Ask natural-language questions about your spending and budgets. Answers are grounded in
-    read-only aggregated queries strictly scoped to your account.
+    read-only aggregated queries strictly scoped to your account, with recent chat context kept for follow-ups.
   </p>
 
   <div id="chat-history" style="display:flex; flex-direction:column; gap:0.85rem; margin:1rem 0;">
-    {% if last_exchange %}
+    {% if history_exchanges %}
+      {% for exchange in history_exchanges %}
+        {% include "finance/partials/chat_exchange.html" with question=exchange.question answer=exchange.answer tools_used=exchange.tools_used error=exchange.error %}
+      {% endfor %}
+    {% elif last_exchange %}
       {% include "finance/partials/chat_exchange.html" with question=last_exchange.question answer=last_exchange.answer tools_used=last_exchange.tools_used error=last_exchange.error %}
     {% else %}
       <div class="muted" id="chat-placeholder" style="font-size:0.92rem;">

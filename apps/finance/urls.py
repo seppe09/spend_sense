@@ -51,4 +51,5 @@ urlpatterns = [
     path("imports/csv/", views.csv_import, name="csv_import"),
     path("assistant/", views.budget_assistant, name="budget_assistant"),
     path("assistant/ask/", views.budget_assistant_ask, name="budget_assistant_ask"),
+    path("assistant/clear/", views.budget_assistant_clear, name="budget_assistant_clear"),
 ]

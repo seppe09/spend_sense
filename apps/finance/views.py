@@ -12,7 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .assistant import MAX_QUESTION_LENGTH, run_budget_assistant
+from .assistant import MAX_HISTORY_MESSAGES, MAX_QUESTION_LENGTH, run_budget_assistant
 from .csv_import import CSVImportError, chunk_ids, parse_and_import_csv
 from .forms import CategoryForm, CSVUploadForm, ReceiptUploadForm, TransactionEditForm
 from .models import Category, Receipt, Transaction
@@ -553,9 +553,37 @@ def csv_import(request):
     )
 
 
+ASSISTANT_HISTORY_SESSION_KEY = "budget_assistant_history"
+
+
+def _history_to_messages(exchanges: list[dict]) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = []
+    for ex in exchanges:
+        if not isinstance(ex, dict):
+            continue
+        q = ex.get("question")
+        a = ex.get("answer")
+        if isinstance(q, str) and q.strip() and isinstance(a, str) and a.strip():
+            messages.append({"role": "user", "content": q.strip()})
+            messages.append({"role": "assistant", "content": a.strip()})
+    return messages[-MAX_HISTORY_MESSAGES:]
+
+
 @login_required
 def budget_assistant(request):
-    return render(request, "finance/budget_assistant.html")
+    history_exchanges = request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])
+    return render(
+        request,
+        "finance/budget_assistant.html",
+        {"history_exchanges": history_exchanges},
+    )
+
+
+@login_required
+@require_POST
+def budget_assistant_clear(request):
+    request.session.pop(ASSISTANT_HISTORY_SESSION_KEY, None)
+    return redirect("finance:budget_assistant")
 
 
 @login_required
@@ -591,13 +619,25 @@ def budget_assistant_ask(request):
             status=429,
         )
 
-    reply = run_budget_assistant(request.user, question)
+    existing_exchanges = request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])
+    if not isinstance(existing_exchanges, list):
+        existing_exchanges = []
+    history_messages = _history_to_messages(existing_exchanges)
+    reply = run_budget_assistant(request.user, question, history=history_messages)
     context = {
         "question": question,
         "answer": reply.answer,
         "tools_used": reply.tools_used,
         "error": reply.error,
     }
+    if not reply.error and reply.answer:
+        max_exchanges = MAX_HISTORY_MESSAGES // 2
+        updated_exchanges = [*existing_exchanges, context][-max_exchanges:]
+        request.session[ASSISTANT_HISTORY_SESSION_KEY] = updated_exchanges
     if _is_htmx(request):
         return render(request, "finance/partials/chat_exchange.html", context)
-    return render(request, "finance/budget_assistant.html", {"last_exchange": context})
+    return render(
+        request,
+        "finance/budget_assistant.html",
+        {"history_exchanges": request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])},
+    )

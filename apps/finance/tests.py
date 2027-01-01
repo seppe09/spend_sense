@@ -1033,6 +1033,50 @@ class SpendSenseEndToEndTests(TestCase):
             self.assertFalse(Receipt.objects.filter(pk=receipt.id).exists())
             self.assertFalse(os.path.exists(image_path))
 
+    def test_budget_assistant_multi_turn_history(self):
+        captured_messages: list[list[dict]] = []
+
+        def fake_call(messages, **kwargs):
+            captured_messages.append(list(messages))
+            idx = len(captured_messages)
+            return {"choices": [{"message": {"content": f"Reply {idx}"}}]}
+
+        self.client.force_login(self.alice)
+        with patch("apps.finance.assistant.call_chat_completions", side_effect=fake_call):
+            r1 = self.client.post(
+                reverse("finance:budget_assistant_ask"),
+                {"question": "How much on dining?"},
+                HTTP_HX_REQUEST="true",
+            )
+            r2 = self.client.post(
+                reverse("finance:budget_assistant_ask"),
+                {"question": "What about the month before?"},
+                HTTP_HX_REQUEST="true",
+            )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        # Second LLM call includes prior user + assistant turn
+        self.assertEqual(
+            [(m["role"], m["content"]) for m in captured_messages[1][1:]],
+            [
+                ("user", "How much on dining?"),
+                ("assistant", "Reply 1"),
+                ("user", "What about the month before?"),
+            ],
+        )
+
+        # Page reload shows persisted history
+        page = self.client.get(reverse("finance:budget_assistant"))
+        self.assertContains(page, "How much on dining?")
+        self.assertContains(page, "Reply 1")
+
+        # Clear resets session history
+        clear_resp = self.client.post(reverse("finance:budget_assistant_clear"))
+        self.assertEqual(clear_resp.status_code, 302)
+        page_after = self.client.get(reverse("finance:budget_assistant"))
+        self.assertNotContains(page_after, "How much on dining?")
+
+
 
 
 
