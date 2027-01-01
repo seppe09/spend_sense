@@ -9,6 +9,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
 from .assistant import MAX_QUESTION_LENGTH, run_budget_assistant
@@ -452,6 +453,55 @@ def receipt_verify_all(request, receipt_id):
         return render(request, "finance/partials/transaction_table.html", context)
     messages.success(request, "All transactions on this receipt have been verified.")
     return redirect("finance:receipt_detail", receipt_id=receipt.id)
+
+
+@login_required
+@require_POST
+def receipt_retry(request, receipt_id):
+    """Re-queue a FAILED receipt for AI extraction."""
+    receipt = get_object_or_404(
+        Receipt.objects.filter(user=request.user),
+        pk=receipt_id,
+    )
+    if receipt.status == Receipt.Status.PENDING:
+        messages.info(request, "This receipt is already queued for extraction.")
+        return redirect("finance:receipt_detail", receipt_id=receipt.id)
+    if receipt.status != Receipt.Status.FAILED:
+        messages.info(request, "Only failed receipts can be retried.")
+        return redirect("finance:receipt_detail", receipt_id=receipt.id)
+
+    receipt.status = Receipt.Status.PENDING
+    receipt.save(update_fields=["status"])
+    rid = str(receipt.id)
+    transaction.on_commit(lambda receipt_pk=rid: process_receipt_image.delay(receipt_pk))
+    messages.success(request, "Receipt re-queued for AI extraction.")
+    return redirect("finance:receipt_detail", receipt_id=receipt.id)
+
+
+@login_required
+@require_http_methods(["DELETE", "POST"])
+def receipt_delete(request, receipt_id):
+    """Delete a receipt, its linked transactions, and its stored image file."""
+    receipt = get_object_or_404(
+        Receipt.objects.filter(user=request.user),
+        pk=receipt_id,
+    )
+    image_storage = receipt.image.storage if receipt.image else None
+    image_name = receipt.image.name if receipt.image else ""
+    receipt.delete()
+    if image_storage and image_name:
+        def _cleanup_image(storage=image_storage, name=image_name):
+            try:
+                storage.delete(name)
+            except OSError:
+                pass
+        transaction.on_commit(_cleanup_image)
+    messages.success(request, "Receipt deleted.")
+    if _is_htmx(request):
+        response = HttpResponse("")
+        response["HX-Redirect"] = reverse("finance:receipt_list")
+        return response
+    return redirect("finance:receipt_list")
 
 
 @login_required

@@ -9,6 +9,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .llm import (
+    TransientLLMError,
     call_chat_completions,
     encode_image_as_data_uri,
     extract_message_content,
@@ -76,8 +77,8 @@ def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dic
     return parsed, raw_response
 
 
-@shared_task(bind=False)
-def process_receipt_image(receipt_id: str) -> str:
+@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+def process_receipt_image(self, receipt_id: str) -> str:
     """Extract receipt metadata and line items via multimodal LLM and persist atomically."""
     try:
         receipt = Receipt.objects.select_related("user").get(pk=receipt_id)
@@ -211,14 +212,29 @@ def process_receipt_image(receipt_id: str) -> str:
             Transaction.objects.bulk_create(new_transactions)
 
         return Receipt.Status.PROCESSED
+    except TransientLLMError as exc:
+        if self.request.id and self.request.retries < self.max_retries:
+            countdown = self.default_retry_delay * (2**self.request.retries)
+            logger.warning(
+                "Transient LLM error processing receipt %s (retry %s/%s in %ss): %s",
+                receipt_id,
+                self.request.retries + 1,
+                self.max_retries,
+                countdown,
+                exc,
+            )
+            raise self.retry(exc=exc, countdown=countdown)
+        logger.exception("Exhausted retries for receipt %s", receipt_id)
+        Receipt.objects.filter(pk=receipt.pk).update(status=Receipt.Status.FAILED)
+        return Receipt.Status.FAILED
     except Exception:
         logger.exception("Failed to process receipt %s", receipt_id)
         Receipt.objects.filter(pk=receipt.pk).update(status=Receipt.Status.FAILED)
         return Receipt.Status.FAILED
 
 
-@shared_task(bind=False)
-def categorize_transactions_batch(user_id: int, transaction_ids: list[int]) -> int:
+@shared_task(bind=True, max_retries=3, default_retry_delay=15)
+def categorize_transactions_batch(self, user_id: int, transaction_ids: list[int]) -> int:
     """Assign existing user categories (or Uncategorized) to a batch of transactions via LLM."""
     if not transaction_ids:
         return 0
@@ -303,6 +319,24 @@ def categorize_transactions_batch(user_id: int, transaction_ids: list[int]) -> i
             with transaction.atomic():
                 Transaction.objects.bulk_update(to_update, ["category"])
         return len(to_update)
+    except TransientLLMError as exc:
+        if self.request.id and self.request.retries < self.max_retries:
+            countdown = self.default_retry_delay * (2**self.request.retries)
+            logger.warning(
+                "Transient LLM error categorizing batch for user %s (retry %s/%s in %ss): %s",
+                user_id,
+                self.request.retries + 1,
+                self.max_retries,
+                countdown,
+                exc,
+            )
+            raise self.retry(exc=exc, countdown=countdown)
+        logger.exception(
+            "Exhausted retries categorizing transaction batch for user %s (%s rows)",
+            user_id,
+            len(pending_txs),
+        )
+        return 0
     except Exception:
         logger.exception(
             "Failed to categorize transaction batch for user %s (%s rows)",

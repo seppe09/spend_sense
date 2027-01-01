@@ -978,6 +978,62 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertContains(resp, "EUR 30.00")
         self.assertContains(resp, "USD 50.00")
 
+    def test_receipt_retry_delete_and_transient_error(self):
+        import os
+        from apps.finance.llm import TransientLLMError
+
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("retry.png", _make_png_bytes(), content_type="image/png"),
+                status=Receipt.Status.FAILED,
+            )
+            image_path = receipt.image.path
+
+            # Transient error during a direct call marks FAILED after no Celery task ID
+            with patch(
+                "apps.finance.tasks.call_chat_completions",
+                side_effect=TransientLLMError("HTTP 503"),
+            ):
+                status = process_receipt_image(str(receipt.id))
+            self.assertEqual(status, Receipt.Status.FAILED)
+
+            # UI retry re-queues FAILED receipt and switches status to PENDING
+            self.client.force_login(self.alice)
+            with (
+                patch("apps.finance.views.process_receipt_image.delay") as mock_delay,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                resp = self.client.post(reverse("finance:receipt_retry", args=[receipt.id]))
+            self.assertEqual(resp.status_code, 302)
+            receipt.refresh_from_db()
+            self.assertEqual(receipt.status, Receipt.Status.PENDING)
+            mock_delay.assert_called_once_with(str(receipt.id))
+
+            # Bob cannot retry or delete Alice's receipt
+            self.client.force_login(self.bob)
+            self.assertEqual(
+                self.client.post(reverse("finance:receipt_retry", args=[receipt.id])).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.delete(reverse("finance:receipt_delete", args=[receipt.id])).status_code,
+                404,
+            )
+
+            # Alice deletes receipt and stored image is cleaned up
+            self.client.force_login(self.alice)
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post(
+                    reverse("finance:receipt_delete", args=[receipt.id]),
+                    HTTP_HX_REQUEST="true",
+                )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp["HX-Redirect"], reverse("finance:receipt_list"))
+            self.assertFalse(Receipt.objects.filter(pk=receipt.id).exists())
+            self.assertFalse(os.path.exists(image_path))
+
+
 
 
 

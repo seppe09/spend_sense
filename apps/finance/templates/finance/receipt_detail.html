@@ -8,7 +8,18 @@
       {{ receipt.merchant_name|default:"Receipt Review" }}
     </h1>
   </div>
-  <span id="receipt-header-status" class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+  <div style="display:flex; align-items:center; gap:0.6rem;">
+    <span id="receipt-header-status" class="badge badge-{{ receipt.status }}">{{ receipt.get_status_display }}</span>
+    <form method="post" action="{% url 'finance:receipt_delete' receipt.id %}" style="margin:0;">
+      {% csrf_token %}
+      <button
+        type="submit"
+        class="btn btn-sm btn-danger"
+        hx-post="{% url 'finance:receipt_delete' receipt.id %}"
+        hx-confirm="Delete this receipt and all of its transactions?"
+      >Delete Receipt</button>
+    </form>
+  </div>
 </div>
 
 <div class="split">

@@ -29,6 +29,13 @@ class LLMRequestError(RuntimeError):
     """Raised when an LLM API call fails or returns an invalid payload."""
 
 
+class TransientLLMError(LLMRequestError):
+    """Raised for retryable LLM failures (network errors, HTTP 408/429/5xx)."""
+
+
+_RETRYABLE_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
+
+
 class _NoRedirectHandler(request.HTTPRedirectHandler):
     """Refuse HTTP redirects so Bearer tokens and payloads are never forwarded."""
 
@@ -119,9 +126,11 @@ def call_chat_completions(
                 raise LLMRequestError("LLM API response exceeded maximum allowed size.")
             raw_body = raw_chunk.decode("utf-8")
     except error.HTTPError as exc:
+        if exc.code in _RETRYABLE_HTTP_STATUSES:
+            raise TransientLLMError(f"LLM API returned HTTP {exc.code}.") from exc
         raise LLMRequestError(f"LLM API returned HTTP {exc.code}.") from exc
     except error.URLError as exc:
-        raise LLMRequestError(f"Failed to reach LLM API: {exc.reason}") from exc
+        raise TransientLLMError(f"Failed to reach LLM API: {exc.reason}") from exc
 
     try:
         return json.loads(raw_body)
