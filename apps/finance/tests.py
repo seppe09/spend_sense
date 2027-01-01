@@ -879,5 +879,34 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertIn(today.strftime("%Y-%m"), months)
         self.assertNotIn(future_date.strftime("%Y-%m"), months)
 
+    def test_transaction_toggle_verify_for_csv_and_receipt(self):
+        csv_tx = Transaction.objects.create(
+            user=self.alice,
+            receipt=None,
+            category=self.cat_dining,
+            description="Bank Coffee",
+            amount=Decimal("4.50"),
+            transaction_date=date(2026, 12, 1),
+            is_verified=False,
+            import_hash="abc123",
+        )
+        self.client.force_login(self.alice)
+        url = reverse("finance:transaction_toggle_verify", args=[csv_tx.id])
+        resp = self.client.post(f"{url}?context=list", HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        csv_tx.refresh_from_db()
+        self.assertTrue(csv_tx.is_verified)
+
+        # Toggle back to unverified
+        resp = self.client.post(f"{url}?context=list", HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        csv_tx.refresh_from_db()
+        self.assertFalse(csv_tx.is_verified)
+
+        # Bob cannot toggle Alice's transaction
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.post(url).status_code, 404)
+
+
 
 

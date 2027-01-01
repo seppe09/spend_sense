@@ -223,6 +223,40 @@ def transaction_delete(request, tx_id):
 
 
 @login_required
+@require_POST
+def transaction_toggle_verify(request, tx_id):
+    tx = get_object_or_404(
+        Transaction.objects.filter(user=request.user).select_related("category", "receipt"),
+        pk=tx_id,
+    )
+    list_context = (request.GET.get("context") or request.POST.get("context")) == "list"
+    tx.is_verified = not tx.is_verified
+    tx.save(update_fields=["is_verified"])
+    if _is_htmx(request):
+        if not list_context and tx.receipt_id:
+            receipt = get_object_or_404(
+                Receipt.objects.filter(user=request.user),
+                pk=tx.receipt_id,
+            )
+            response = render(
+                request,
+                "finance/partials/transaction_table.html",
+                _receipt_detail_context(request.user, receipt),
+            )
+            response["HX-Retarget"] = "#transaction-table"
+            response["HX-Reswap"] = "outerHTML"
+            return response
+        return render(
+            request,
+            "finance/partials/transaction_row.html",
+            {"tx": tx, "show_meta": list_context},
+        )
+    if list_context or not tx.receipt_id:
+        return redirect("finance:transaction_list")
+    return redirect("finance:receipt_detail", receipt_id=tx.receipt_id)
+
+
+@login_required
 def transaction_list(request):
     qs = (
         Transaction.objects.filter(user=request.user)

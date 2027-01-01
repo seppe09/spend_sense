@@ -17,6 +17,11 @@ urlpatterns = [
     path("transactions/", views.transaction_list, name="transaction_list"),
     path("transactions/<int:tx_id>/edit/", views.transaction_edit, name="transaction_edit"),
     path(
+        "transactions/<int:tx_id>/toggle-verify/",
+        views.transaction_toggle_verify,
+        name="transaction_toggle_verify",
+    ),
+    path(
         "transactions/<int:tx_id>/delete/",
         views.transaction_delete,
         name="transaction_delete",
