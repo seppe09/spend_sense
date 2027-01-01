@@ -854,4 +854,30 @@ class SpendSenseEndToEndTests(TestCase):
             )
             self.assertEqual(descs, ["Taxi fare", "Multiple pack socks", "Tax", "Tip"])
 
+    def test_monthly_trend_excludes_future_transactions(self):
+        from datetime import timedelta
+        from apps.finance.agent_tools import get_monthly_trend
+
+        today = timezone.localdate()
+        future_date = today + timedelta(days=45)
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Current Lunch",
+            amount=Decimal("20.00"),
+            transaction_date=today,
+        )
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Future OCR Error",
+            amount=Decimal("99.00"),
+            transaction_date=future_date,
+        )
+        rows = get_monthly_trend(self.alice, months=3)
+        months = [r["month"] for r in rows]
+        self.assertIn(today.strftime("%Y-%m"), months)
+        self.assertNotIn(future_date.strftime("%Y-%m"), months)
+
+
 

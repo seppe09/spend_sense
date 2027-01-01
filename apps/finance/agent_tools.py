@@ -85,7 +85,11 @@ def get_monthly_trend(
     start_year, start_month_idx = divmod(total_months, 12)
     window_start = date(start_year, start_month_idx + 1, 1)
 
-    qs = Transaction.objects.filter(user=user, transaction_date__gte=window_start)
+    qs = Transaction.objects.filter(
+        user=user,
+        transaction_date__gte=window_start,
+        transaction_date__lte=today,
+    )
     if category_name:
         qs = qs.filter(category__name__iexact=category_name.strip())
 
