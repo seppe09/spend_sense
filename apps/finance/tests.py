@@ -165,6 +165,9 @@ class SpendSenseEndToEndTests(TestCase):
                 HTTP_HX_REQUEST="true",
             )
             self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp["HX-Retarget"], "#transaction-table")
+            self.assertEqual(resp["HX-Reswap"], "outerHTML")
+            self.assertContains(resp, "6.00")
             tx1.refresh_from_db()
             self.assertEqual(tx1.description, "Oat Milk")
             self.assertEqual(tx1.category, self.cat_dining)

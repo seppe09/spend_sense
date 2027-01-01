@@ -150,6 +150,19 @@ def transaction_edit(request, tx_id):
             updated.user = request.user
             updated.save()
             if _is_htmx(request):
+                if not list_context and tx.receipt_id:
+                    receipt = get_object_or_404(
+                        Receipt.objects.filter(user=request.user),
+                        pk=tx.receipt_id,
+                    )
+                    response = render(
+                        request,
+                        "finance/partials/transaction_table.html",
+                        _receipt_detail_context(request.user, receipt),
+                    )
+                    response["HX-Retarget"] = "#transaction-table"
+                    response["HX-Reswap"] = "outerHTML"
+                    return response
                 return render(
                     request,
                     "finance/partials/transaction_row.html",
