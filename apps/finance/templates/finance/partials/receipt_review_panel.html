@@ -23,7 +23,13 @@
   {% if receipt.status == "PENDING" %}
     <p class="muted">Extracting line items from your receipt. This view will update automatically...</p>
   {% elif receipt.status == "FAILED" %}
-    <p style="color:var(--danger);">AI extraction failed for this receipt. Please re-upload a clearer image.</p>
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.75rem;">
+      <p style="color:var(--danger); margin:0;">AI extraction failed for this receipt. You can retry extraction or upload a clearer image.</p>
+      <form method="post" action="{% url 'finance:receipt_retry' receipt.id %}" style="margin:0;">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-sm btn-primary">Retry Extraction</button>
+      </form>
+    </div>
   {% endif %}
 
   {% include "finance/partials/transaction_table.html" %}

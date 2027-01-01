@@ -15,7 +15,7 @@
     </td>
   {% endif %}
   <td>{{ tx.category.name|default:"Uncategorized" }}</td>
-  <td class="num">{{ tx.amount }}</td>
+  <td class="num" style="white-space:nowrap;">{{ tx.currency }} {{ tx.amount }}</td>
   <td>
     {% if tx.is_verified %}
       <span class="badge badge-verified">Verified</span>
@@ -24,6 +24,13 @@
     {% endif %}
   </td>
   <td style="text-align:right; white-space:nowrap;">
+    <button
+      type="button"
+      class="btn btn-sm{% if not tx.is_verified %} btn-success{% endif %}"
+      hx-post="{% url 'finance:transaction_toggle_verify' tx.id %}{% if show_meta %}?context=list{% endif %}"
+      hx-target="#tx-row-{{ tx.id }}"
+      hx-swap="outerHTML"
+    >{% if tx.is_verified %}Unverify{% else %}Verify{% endif %}</button>
     <button
       type="button"
       class="btn btn-sm"

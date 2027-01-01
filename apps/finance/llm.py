@@ -29,6 +29,13 @@ class LLMRequestError(RuntimeError):
     """Raised when an LLM API call fails or returns an invalid payload."""
 
 
+class TransientLLMError(LLMRequestError):
+    """Raised for retryable LLM failures (network errors, HTTP 408/429/5xx)."""
+
+
+_RETRYABLE_HTTP_STATUSES = {408, 429, 500, 502, 503, 504}
+
+
 class _NoRedirectHandler(request.HTTPRedirectHandler):
     """Refuse HTTP redirects so Bearer tokens and payloads are never forwarded."""
 
@@ -119,9 +126,11 @@ def call_chat_completions(
                 raise LLMRequestError("LLM API response exceeded maximum allowed size.")
             raw_body = raw_chunk.decode("utf-8")
     except error.HTTPError as exc:
+        if exc.code in _RETRYABLE_HTTP_STATUSES:
+            raise TransientLLMError(f"LLM API returned HTTP {exc.code}.") from exc
         raise LLMRequestError(f"LLM API returned HTTP {exc.code}.") from exc
     except error.URLError as exc:
-        raise LLMRequestError(f"Failed to reach LLM API: {exc.reason}") from exc
+        raise TransientLLMError(f"Failed to reach LLM API: {exc.reason}") from exc
 
     try:
         return json.loads(raw_body)
@@ -134,7 +143,7 @@ def extract_message_content(response_data: dict[str, Any]) -> str:
     try:
         content = response_data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise LLMRequestError(f"Unexpected LLM response shape: {response_data}") from exc
+        raise LLMRequestError("Unexpected LLM response shape.") from exc
     if not isinstance(content, str):
         raise LLMRequestError("LLM response content is not a string.")
     return content

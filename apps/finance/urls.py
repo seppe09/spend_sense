@@ -14,8 +14,23 @@ urlpatterns = [
         views.receipt_verify_all,
         name="receipt_verify_all",
     ),
+    path(
+        "receipts/<uuid:receipt_id>/retry/",
+        views.receipt_retry,
+        name="receipt_retry",
+    ),
+    path(
+        "receipts/<uuid:receipt_id>/delete/",
+        views.receipt_delete,
+        name="receipt_delete",
+    ),
     path("transactions/", views.transaction_list, name="transaction_list"),
     path("transactions/<int:tx_id>/edit/", views.transaction_edit, name="transaction_edit"),
+    path(
+        "transactions/<int:tx_id>/toggle-verify/",
+        views.transaction_toggle_verify,
+        name="transaction_toggle_verify",
+    ),
     path(
         "transactions/<int:tx_id>/delete/",
         views.transaction_delete,
@@ -36,4 +51,5 @@ urlpatterns = [
     path("imports/csv/", views.csv_import, name="csv_import"),
     path("assistant/", views.budget_assistant, name="budget_assistant"),
     path("assistant/ask/", views.budget_assistant_ask, name="budget_assistant_ask"),
+    path("assistant/clear/", views.budget_assistant_clear, name="budget_assistant_clear"),
 ]

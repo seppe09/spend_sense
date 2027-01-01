@@ -173,6 +173,7 @@ def parse_and_import_csv(
         ).values_list("import_hash", flat=True)
     )
 
+    default_currency = (getattr(user, "default_currency", "USD") or "USD").upper()[:3]
     to_create: list[Transaction] = []
     for row_hash, tx_date, desc, amount in candidates:
         if row_hash in existing_hashes:
@@ -185,6 +186,7 @@ def parse_and_import_csv(
                 category=None,
                 description=desc,
                 amount=amount,
+                currency=default_currency,
                 transaction_date=tx_date,
                 is_verified=False,
                 import_hash=row_hash,

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from decimal import Decimal
 
 from celery import shared_task
@@ -8,6 +9,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .llm import (
+    TransientLLMError,
     call_chat_completions,
     encode_image_as_data_uri,
     extract_message_content,
@@ -17,6 +19,8 @@ from .schemas import BatchCategorizationSchema, ReceiptExtractionSchema
 
 logger = logging.getLogger(__name__)
 MAX_NEW_CATEGORIES_PER_RECEIPT = 25
+_TAX_ITEM_RE = re.compile(r"\btax(?:es)?\b", re.IGNORECASE)
+_TIP_ITEM_RE = re.compile(r"\b(?:tips?|gratuity)\b", re.IGNORECASE)
 
 
 def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dict]:
@@ -73,8 +77,8 @@ def extract_receipt_data(receipt: Receipt) -> tuple[ReceiptExtractionSchema, dic
     return parsed, raw_response
 
 
-@shared_task(bind=False)
-def process_receipt_image(receipt_id: str) -> str:
+@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+def process_receipt_image(self, receipt_id: str) -> str:
     """Extract receipt metadata and line items via multimodal LLM and persist atomically."""
     try:
         receipt = Receipt.objects.select_related("user").get(pk=receipt_id)
@@ -147,12 +151,13 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=category,
                             description=item.description.strip()[:255] or "Item",
                             amount=item.amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
                     )
 
-                has_tax_item = any("tax" in item.description.lower() for item in items)
+                has_tax_item = any(_TAX_ITEM_RE.search(item.description) for item in items)
                 if parsed.tax_amount > Decimal("0.00") and not has_tax_item:
                     tax_category = _get_or_create_category("Taxes & Fees")
                     new_transactions.append(
@@ -162,15 +167,13 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=tax_category,
                             description="Tax",
                             amount=parsed.tax_amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
                     )
 
-                has_tip_item = any(
-                    "tip" in item.description.lower() or "gratuity" in item.description.lower()
-                    for item in items
-                )
+                has_tip_item = any(_TIP_ITEM_RE.search(item.description) for item in items)
                 if parsed.tip_amount > Decimal("0.00") and not has_tip_item:
                     tip_category = _get_or_create_category("Taxes & Fees")
                     new_transactions.append(
@@ -180,6 +183,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=tip_category,
                             description="Tip",
                             amount=parsed.tip_amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
@@ -193,6 +197,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         category=None,
                         description=receipt.merchant_name or "Receipt",
                         amount=parsed.total_amount,
+                        currency=receipt.currency,
                         transaction_date=tx_date,
                         is_verified=False,
                     )
@@ -207,14 +212,29 @@ def process_receipt_image(receipt_id: str) -> str:
             Transaction.objects.bulk_create(new_transactions)
 
         return Receipt.Status.PROCESSED
+    except TransientLLMError as exc:
+        if self.request.id and self.request.retries < self.max_retries:
+            countdown = self.default_retry_delay * (2**self.request.retries)
+            logger.warning(
+                "Transient LLM error processing receipt %s (retry %s/%s in %ss): %s",
+                receipt_id,
+                self.request.retries + 1,
+                self.max_retries,
+                countdown,
+                exc,
+            )
+            raise self.retry(exc=exc, countdown=countdown)
+        logger.exception("Exhausted retries for receipt %s", receipt_id)
+        Receipt.objects.filter(pk=receipt.pk).update(status=Receipt.Status.FAILED)
+        return Receipt.Status.FAILED
     except Exception:
         logger.exception("Failed to process receipt %s", receipt_id)
         Receipt.objects.filter(pk=receipt.pk).update(status=Receipt.Status.FAILED)
         return Receipt.Status.FAILED
 
 
-@shared_task(bind=False)
-def categorize_transactions_batch(user_id: int, transaction_ids: list[int]) -> int:
+@shared_task(bind=True, max_retries=3, default_retry_delay=15)
+def categorize_transactions_batch(self, user_id: int, transaction_ids: list[int]) -> int:
     """Assign existing user categories (or Uncategorized) to a batch of transactions via LLM."""
     if not transaction_ids:
         return 0
@@ -299,6 +319,24 @@ def categorize_transactions_batch(user_id: int, transaction_ids: list[int]) -> i
             with transaction.atomic():
                 Transaction.objects.bulk_update(to_update, ["category"])
         return len(to_update)
+    except TransientLLMError as exc:
+        if self.request.id and self.request.retries < self.max_retries:
+            countdown = self.default_retry_delay * (2**self.request.retries)
+            logger.warning(
+                "Transient LLM error categorizing batch for user %s (retry %s/%s in %ss): %s",
+                user_id,
+                self.request.retries + 1,
+                self.max_retries,
+                countdown,
+                exc,
+            )
+            raise self.retry(exc=exc, countdown=countdown)
+        logger.exception(
+            "Exhausted retries categorizing transaction batch for user %s (%s rows)",
+            user_id,
+            len(pending_txs),
+        )
+        return 0
     except Exception:
         logger.exception(
             "Failed to categorize transaction batch for user %s (%s rows)",

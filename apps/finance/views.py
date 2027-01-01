@@ -9,9 +9,10 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
-from .assistant import MAX_QUESTION_LENGTH, run_budget_assistant
+from .assistant import MAX_HISTORY_MESSAGES, MAX_QUESTION_LENGTH, run_budget_assistant
 from .csv_import import CSVImportError, chunk_ids, parse_and_import_csv
 from .forms import CategoryForm, CSVUploadForm, ReceiptUploadForm, TransactionEditForm
 from .models import Category, Receipt, Transaction
@@ -150,6 +151,19 @@ def transaction_edit(request, tx_id):
             updated.user = request.user
             updated.save()
             if _is_htmx(request):
+                if not list_context and tx.receipt_id:
+                    receipt = get_object_or_404(
+                        Receipt.objects.filter(user=request.user),
+                        pk=tx.receipt_id,
+                    )
+                    response = render(
+                        request,
+                        "finance/partials/transaction_table.html",
+                        _receipt_detail_context(request.user, receipt),
+                    )
+                    response["HX-Retarget"] = "#transaction-table"
+                    response["HX-Reswap"] = "outerHTML"
+                    return response
                 return render(
                     request,
                     "finance/partials/transaction_row.html",
@@ -207,6 +221,40 @@ def transaction_delete(request, tx_id):
     if receipt_id:
         return redirect("finance:receipt_detail", receipt_id=receipt_id)
     return redirect("finance:transaction_list")
+
+
+@login_required
+@require_POST
+def transaction_toggle_verify(request, tx_id):
+    tx = get_object_or_404(
+        Transaction.objects.filter(user=request.user).select_related("category", "receipt"),
+        pk=tx_id,
+    )
+    list_context = (request.GET.get("context") or request.POST.get("context")) == "list"
+    tx.is_verified = not tx.is_verified
+    tx.save(update_fields=["is_verified"])
+    if _is_htmx(request):
+        if not list_context and tx.receipt_id:
+            receipt = get_object_or_404(
+                Receipt.objects.filter(user=request.user),
+                pk=tx.receipt_id,
+            )
+            response = render(
+                request,
+                "finance/partials/transaction_table.html",
+                _receipt_detail_context(request.user, receipt),
+            )
+            response["HX-Retarget"] = "#transaction-table"
+            response["HX-Reswap"] = "outerHTML"
+            return response
+        return render(
+            request,
+            "finance/partials/transaction_row.html",
+            {"tx": tx, "show_meta": list_context},
+        )
+    if list_context or not tx.receipt_id:
+        return redirect("finance:transaction_list")
+    return redirect("finance:receipt_detail", receipt_id=tx.receipt_id)
 
 
 @login_required
@@ -408,6 +456,55 @@ def receipt_verify_all(request, receipt_id):
 
 
 @login_required
+@require_POST
+def receipt_retry(request, receipt_id):
+    """Re-queue a FAILED receipt for AI extraction."""
+    receipt = get_object_or_404(
+        Receipt.objects.filter(user=request.user),
+        pk=receipt_id,
+    )
+    if receipt.status == Receipt.Status.PENDING:
+        messages.info(request, "This receipt is already queued for extraction.")
+        return redirect("finance:receipt_detail", receipt_id=receipt.id)
+    if receipt.status != Receipt.Status.FAILED:
+        messages.info(request, "Only failed receipts can be retried.")
+        return redirect("finance:receipt_detail", receipt_id=receipt.id)
+
+    receipt.status = Receipt.Status.PENDING
+    receipt.save(update_fields=["status"])
+    rid = str(receipt.id)
+    transaction.on_commit(lambda receipt_pk=rid: process_receipt_image.delay(receipt_pk))
+    messages.success(request, "Receipt re-queued for AI extraction.")
+    return redirect("finance:receipt_detail", receipt_id=receipt.id)
+
+
+@login_required
+@require_http_methods(["DELETE", "POST"])
+def receipt_delete(request, receipt_id):
+    """Delete a receipt, its linked transactions, and its stored image file."""
+    receipt = get_object_or_404(
+        Receipt.objects.filter(user=request.user),
+        pk=receipt_id,
+    )
+    image_storage = receipt.image.storage if receipt.image else None
+    image_name = receipt.image.name if receipt.image else ""
+    receipt.delete()
+    if image_storage and image_name:
+        def _cleanup_image(storage=image_storage, name=image_name):
+            try:
+                storage.delete(name)
+            except OSError:
+                pass
+        transaction.on_commit(_cleanup_image)
+    messages.success(request, "Receipt deleted.")
+    if _is_htmx(request):
+        response = HttpResponse("")
+        response["HX-Redirect"] = reverse("finance:receipt_list")
+        return response
+    return redirect("finance:receipt_list")
+
+
+@login_required
 @require_http_methods(["GET", "POST"])
 def csv_import(request):
     summary = None
@@ -456,9 +553,37 @@ def csv_import(request):
     )
 
 
+ASSISTANT_HISTORY_SESSION_KEY = "budget_assistant_history"
+
+
+def _history_to_messages(exchanges: list[dict]) -> list[dict[str, str]]:
+    messages: list[dict[str, str]] = []
+    for ex in exchanges:
+        if not isinstance(ex, dict):
+            continue
+        q = ex.get("question")
+        a = ex.get("answer")
+        if isinstance(q, str) and q.strip() and isinstance(a, str) and a.strip():
+            messages.append({"role": "user", "content": q.strip()})
+            messages.append({"role": "assistant", "content": a.strip()})
+    return messages[-MAX_HISTORY_MESSAGES:]
+
+
 @login_required
 def budget_assistant(request):
-    return render(request, "finance/budget_assistant.html")
+    history_exchanges = request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])
+    return render(
+        request,
+        "finance/budget_assistant.html",
+        {"history_exchanges": history_exchanges},
+    )
+
+
+@login_required
+@require_POST
+def budget_assistant_clear(request):
+    request.session.pop(ASSISTANT_HISTORY_SESSION_KEY, None)
+    return redirect("finance:budget_assistant")
 
 
 @login_required
@@ -494,13 +619,25 @@ def budget_assistant_ask(request):
             status=429,
         )
 
-    reply = run_budget_assistant(request.user, question)
+    existing_exchanges = request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])
+    if not isinstance(existing_exchanges, list):
+        existing_exchanges = []
+    history_messages = _history_to_messages(existing_exchanges)
+    reply = run_budget_assistant(request.user, question, history=history_messages)
     context = {
         "question": question,
         "answer": reply.answer,
         "tools_used": reply.tools_used,
         "error": reply.error,
     }
+    if not reply.error and reply.answer:
+        max_exchanges = MAX_HISTORY_MESSAGES // 2
+        updated_exchanges = [*existing_exchanges, context][-max_exchanges:]
+        request.session[ASSISTANT_HISTORY_SESSION_KEY] = updated_exchanges
     if _is_htmx(request):
         return render(request, "finance/partials/chat_exchange.html", context)
-    return render(request, "finance/budget_assistant.html", {"last_exchange": context})
+    return render(
+        request,
+        "finance/budget_assistant.html",
+        {"history_exchanges": request.session.get(ASSISTANT_HISTORY_SESSION_KEY, [])},
+    )

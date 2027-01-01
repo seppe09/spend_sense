@@ -56,6 +56,10 @@ if not DEBUG:
     if env.bool("SECURE_PROXY_SSL_HEADER_ENABLED", default=False):
         SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
+# Number of trusted reverse proxies in front of Django for X-Forwarded-For parsing.
+# Keep 0 when serving directly so spoofed X-Forwarded-For headers are ignored.
+TRUSTED_PROXY_COUNT = max(0, env.int("TRUSTED_PROXY_COUNT", default=0))
+
 # Application definition
 INSTALLED_APPS = [
     "django.contrib.admin",

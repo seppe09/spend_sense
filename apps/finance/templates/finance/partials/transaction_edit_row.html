@@ -1,12 +1,25 @@
 <tr id="tx-row-{{ tx.id }}">
   {% if show_meta %}
-    <td style="white-space:nowrap;">{{ tx.transaction_date|date:"Y-m-d" }}</td>
+    <td style="white-space:nowrap;">
+      {{ form.transaction_date }}
+      {% if form.transaction_date.errors %}
+        <div style="color:var(--danger); font-size:0.78rem;">{{ form.transaction_date.errors|join:", " }}</div>
+      {% endif %}
+    </td>
   {% endif %}
   <td>
     {% if show_meta %}<input type="hidden" name="context" value="list">{% endif %}
     {{ form.description }}
     {% if form.description.errors %}
       <div style="color:var(--danger); font-size:0.78rem;">{{ form.description.errors|join:", " }}</div>
+    {% endif %}
+    {% if not show_meta %}
+      <div style="margin-top:0.35rem;">
+        {{ form.transaction_date }}
+        {% if form.transaction_date.errors %}
+          <div style="color:var(--danger); font-size:0.78rem;">{{ form.transaction_date.errors|join:", " }}</div>
+        {% endif %}
+      </div>
     {% endif %}
   </td>
   {% if show_meta %}

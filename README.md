@@ -10,7 +10,7 @@ Spend Sense extracts line items from uploaded receipt images using a multimodal 
 flowchart LR
     User["Browser (HTMX 2.0)"] --> Django["Django 5 Web App"]
     Django --> PG["PostgreSQL 17"]
-    Django --> Media["Storage (Local / S3-compatible)"]
+    Django --> Media["Local Media Storage (FileSystemStorage)"]
     Django -- "transaction.on_commit()" --> Redis["Redis 7 Broker"]
     Redis --> Celery["Celery Worker"]
     Celery --> Media
@@ -106,10 +106,10 @@ uv run python manage.py test
 
 ## CI Pipeline
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main`:
+GitHub Actions (`.github/workflows/ci.yml`) runs on pushes and pull requests to `production` and `main` (and via `workflow_dispatch`):
 
-- **`test` job**: Spins up health-checked `postgres:17-alpine` and `redis:7-alpine` services, installs locked dependencies with `uv`, checks for missing migrations (`makemigrations --check --dry-run`), runs `manage.py check`, and executes the full test suite (`manage.py test --buffer`).
-- **`docker` job**: Validates `compose.yml` (`docker compose config --quiet`) and verifies the container image builds (`docker build -t spend-sense:ci .`).
+- **`test` job**: Spins up health-checked `postgres:17-alpine` and `redis:7-alpine` services, installs locked dependencies with `uv`, verifies bytecode compilation (`python -m compileall`), checks for missing migrations (`makemigrations --check --dry-run`), runs `manage.py check`, runs deployment security checks (`manage.py check --deploy --fail-level WARNING`), and executes the full test suite (`manage.py test --verbosity=2 --buffer`).
+- **`docker` job**: Validates `compose.yml` (`docker compose config --quiet`), builds the container image (`docker build -t spend-sense:ci .`), verifies the container runs as a non-root user, and runs `manage.py check --deploy --fail-level WARNING` inside the container.
 
 ## Security Notes
 

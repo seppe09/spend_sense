@@ -165,6 +165,9 @@ class SpendSenseEndToEndTests(TestCase):
                 HTTP_HX_REQUEST="true",
             )
             self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp["HX-Retarget"], "#transaction-table")
+            self.assertEqual(resp["HX-Reswap"], "outerHTML")
+            self.assertContains(resp, "6.00")
             tx1.refresh_from_db()
             self.assertEqual(tx1.description, "Oat Milk")
             self.assertEqual(tx1.category, self.cat_dining)
@@ -790,3 +793,293 @@ class SpendSenseEndToEndTests(TestCase):
             )
             self.assertEqual(sum(tx.amount for tx in txs), Decimal("15.65"))
             self.assertEqual(txs[-1].description, "Tax")
+
+    def test_failed_receipt_list_label(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("f.png", _make_png_bytes(), content_type="image/png"),
+                merchant_name="",
+                status=Receipt.Status.FAILED,
+            )
+            Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("p.png", _make_png_bytes(), content_type="image/png"),
+                merchant_name="",
+                status=Receipt.Status.PENDING,
+            )
+            self.client.force_login(self.alice)
+            resp = self.client.get(reverse("finance:receipt_list"))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "Extraction failed")
+            self.assertContains(resp, "Processing...")
+
+    def test_tax_and_tip_word_boundary_matching(self):
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("r2.png", _make_png_bytes(), content_type="image/png"),
+            )
+            fake_json = json.dumps(
+                {
+                    "merchant_name": "City Travel & Shop",
+                    "transaction_date": "2026-12-12",
+                    "total_amount": "33.00",
+                    "tax_amount": "2.00",
+                    "tip_amount": "3.00",
+                    "currency": "USD",
+                    "items": [
+                        {
+                            "description": "Taxi fare",
+                            "amount": "18.00",
+                            "suggested_category": "Transport",
+                        },
+                        {
+                            "description": "Multiple pack socks",
+                            "amount": "10.00",
+                            "suggested_category": "Shopping",
+                        },
+                    ],
+                }
+            )
+            fake_resp = {"choices": [{"message": {"content": fake_json}}]}
+            with patch("apps.finance.tasks.call_chat_completions", return_value=fake_resp):
+                result = process_receipt_image(str(receipt.id))
+
+            self.assertEqual(result, Receipt.Status.PROCESSED)
+            descs = list(
+                Transaction.objects.filter(receipt=receipt)
+                .order_by("id")
+                .values_list("description", flat=True)
+            )
+            self.assertEqual(descs, ["Taxi fare", "Multiple pack socks", "Tax", "Tip"])
+
+    def test_monthly_trend_excludes_future_transactions(self):
+        from datetime import timedelta
+        from apps.finance.agent_tools import get_monthly_trend
+
+        today = timezone.localdate()
+        future_date = today + timedelta(days=45)
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Current Lunch",
+            amount=Decimal("20.00"),
+            transaction_date=today,
+        )
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Future OCR Error",
+            amount=Decimal("99.00"),
+            transaction_date=future_date,
+        )
+        rows = get_monthly_trend(self.alice, months=3)
+        months = [r["month"] for r in rows]
+        self.assertIn(today.strftime("%Y-%m"), months)
+        self.assertNotIn(future_date.strftime("%Y-%m"), months)
+
+    def test_transaction_toggle_verify_for_csv_and_receipt(self):
+        csv_tx = Transaction.objects.create(
+            user=self.alice,
+            receipt=None,
+            category=self.cat_dining,
+            description="Bank Coffee",
+            amount=Decimal("4.50"),
+            transaction_date=date(2026, 12, 1),
+            is_verified=False,
+            import_hash="abc123",
+        )
+        self.client.force_login(self.alice)
+        url = reverse("finance:transaction_toggle_verify", args=[csv_tx.id])
+        resp = self.client.post(f"{url}?context=list", HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        csv_tx.refresh_from_db()
+        self.assertTrue(csv_tx.is_verified)
+
+        # Toggle back to unverified
+        resp = self.client.post(f"{url}?context=list", HTTP_HX_REQUEST="true")
+        self.assertEqual(resp.status_code, 200)
+        csv_tx.refresh_from_db()
+        self.assertFalse(csv_tx.is_verified)
+
+        # Bob cannot toggle Alice's transaction
+        self.client.force_login(self.bob)
+        self.assertEqual(self.client.post(url).status_code, 404)
+
+    def test_transaction_edit_date(self):
+        tx = Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Mistyped Date Lunch",
+            amount=Decimal("12.00"),
+            transaction_date=date(2026, 12, 1),
+        )
+        self.client.force_login(self.alice)
+        resp = self.client.post(
+            reverse("finance:transaction_edit", args=[tx.id]) + "?context=list",
+            {
+                "context": "list",
+                "transaction_date": "2026-11-28",
+                "description": "Corrected Lunch",
+                "amount": "12.00",
+                "category": self.cat_dining.id,
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(resp.status_code, 200)
+        tx.refresh_from_db()
+        self.assertEqual(tx.transaction_date, date(2026, 11, 28))
+        self.assertEqual(tx.description, "Corrected Lunch")
+
+    def test_multi_currency_tracking_and_aggregation(self):
+        from apps.finance.agent_tools import get_budget_status, get_monthly_trend
+
+        today = timezone.localdate()
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="US Dinner",
+            amount=Decimal("50.00"),
+            currency="USD",
+            transaction_date=today,
+        )
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Paris Cafe",
+            amount=Decimal("30.00"),
+            currency="EUR",
+            transaction_date=today,
+        )
+        by_cat = get_spending_by_category(self.alice, today.isoformat(), today.isoformat())
+        self.assertEqual(
+            {(r["category"], r["currency"]): r["total_spent"] for r in by_cat},
+            {("Dining", "USD"): "50.00", ("Dining", "EUR"): "30.00"},
+        )
+        trend = get_monthly_trend(self.alice, months=1)
+        self.assertEqual(
+            {(r["month"], r["currency"]): r["total_spent"] for r in trend},
+            {
+                (today.strftime("%Y-%m"), "USD"): "50.00",
+                (today.strftime("%Y-%m"), "EUR"): "30.00",
+            },
+        )
+        budget = {
+            r["category"]: r
+            for r in get_budget_status(self.alice, year=today.year, month=today.month)
+        }
+        self.assertEqual(budget["Dining"]["currency"], "USD")
+        self.assertEqual(budget["Dining"]["spent"], "50.00")
+        self.assertEqual(budget["Dining"]["other_currencies_excluded"], {"EUR": "30.00"})
+
+        self.client.force_login(self.alice)
+        resp = self.client.get(reverse("finance:transaction_list"))
+        self.assertContains(resp, "EUR 30.00")
+        self.assertContains(resp, "USD 50.00")
+
+    def test_receipt_retry_delete_and_transient_error(self):
+        import os
+        from apps.finance.llm import TransientLLMError
+
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            receipt = Receipt.objects.create(
+                user=self.alice,
+                image=SimpleUploadedFile("retry.png", _make_png_bytes(), content_type="image/png"),
+                status=Receipt.Status.FAILED,
+            )
+            image_path = receipt.image.path
+
+            # Transient error during a direct call marks FAILED after no Celery task ID
+            with patch(
+                "apps.finance.tasks.call_chat_completions",
+                side_effect=TransientLLMError("HTTP 503"),
+            ):
+                status = process_receipt_image(str(receipt.id))
+            self.assertEqual(status, Receipt.Status.FAILED)
+
+            # UI retry re-queues FAILED receipt and switches status to PENDING
+            self.client.force_login(self.alice)
+            with (
+                patch("apps.finance.views.process_receipt_image.delay") as mock_delay,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                resp = self.client.post(reverse("finance:receipt_retry", args=[receipt.id]))
+            self.assertEqual(resp.status_code, 302)
+            receipt.refresh_from_db()
+            self.assertEqual(receipt.status, Receipt.Status.PENDING)
+            mock_delay.assert_called_once_with(str(receipt.id))
+
+            # Bob cannot retry or delete Alice's receipt
+            self.client.force_login(self.bob)
+            self.assertEqual(
+                self.client.post(reverse("finance:receipt_retry", args=[receipt.id])).status_code,
+                404,
+            )
+            self.assertEqual(
+                self.client.delete(reverse("finance:receipt_delete", args=[receipt.id])).status_code,
+                404,
+            )
+
+            # Alice deletes receipt and stored image is cleaned up
+            self.client.force_login(self.alice)
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post(
+                    reverse("finance:receipt_delete", args=[receipt.id]),
+                    HTTP_HX_REQUEST="true",
+                )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp["HX-Redirect"], reverse("finance:receipt_list"))
+            self.assertFalse(Receipt.objects.filter(pk=receipt.id).exists())
+            self.assertFalse(os.path.exists(image_path))
+
+    def test_budget_assistant_multi_turn_history(self):
+        captured_messages: list[list[dict]] = []
+
+        def fake_call(messages, **kwargs):
+            captured_messages.append(list(messages))
+            idx = len(captured_messages)
+            return {"choices": [{"message": {"content": f"Reply {idx}"}}]}
+
+        self.client.force_login(self.alice)
+        with patch("apps.finance.assistant.call_chat_completions", side_effect=fake_call):
+            r1 = self.client.post(
+                reverse("finance:budget_assistant_ask"),
+                {"question": "How much on dining?"},
+                HTTP_HX_REQUEST="true",
+            )
+            r2 = self.client.post(
+                reverse("finance:budget_assistant_ask"),
+                {"question": "What about the month before?"},
+                HTTP_HX_REQUEST="true",
+            )
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r2.status_code, 200)
+        # Second LLM call includes prior user + assistant turn
+        self.assertEqual(
+            [(m["role"], m["content"]) for m in captured_messages[1][1:]],
+            [
+                ("user", "How much on dining?"),
+                ("assistant", "Reply 1"),
+                ("user", "What about the month before?"),
+            ],
+        )
+
+        # Page reload shows persisted history
+        page = self.client.get(reverse("finance:budget_assistant"))
+        self.assertContains(page, "How much on dining?")
+        self.assertContains(page, "Reply 1")
+
+        # Clear resets session history
+        clear_resp = self.client.post(reverse("finance:budget_assistant_clear"))
+        self.assertEqual(clear_resp.status_code, 302)
+        page_after = self.client.get(reverse("finance:budget_assistant"))
+        self.assertNotContains(page_after, "How much on dining?")
+
+
+
+
+
+
+
+
