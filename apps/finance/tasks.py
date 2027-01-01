@@ -150,6 +150,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=category,
                             description=item.description.strip()[:255] or "Item",
                             amount=item.amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
@@ -165,6 +166,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=tax_category,
                             description="Tax",
                             amount=parsed.tax_amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
@@ -180,6 +182,7 @@ def process_receipt_image(receipt_id: str) -> str:
                             category=tip_category,
                             description="Tip",
                             amount=parsed.tip_amount,
+                            currency=receipt.currency,
                             transaction_date=tx_date,
                             is_verified=False,
                         )
@@ -193,6 +196,7 @@ def process_receipt_image(receipt_id: str) -> str:
                         category=None,
                         description=receipt.merchant_name or "Receipt",
                         amount=parsed.total_amount,
+                        currency=receipt.currency,
                         transaction_date=tx_date,
                         is_verified=False,
                     )

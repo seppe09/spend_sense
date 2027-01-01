@@ -110,6 +110,7 @@ class Transaction(models.Model):
     )
     description = models.CharField(max_length=255)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(max_length=3, default="USD")
     transaction_date = models.DateField()
     is_verified = models.BooleanField(default=False)
     import_hash = models.CharField(

@@ -15,7 +15,7 @@
     </td>
   {% endif %}
   <td>{{ tx.category.name|default:"Uncategorized" }}</td>
-  <td class="num">{{ tx.amount }}</td>
+  <td class="num" style="white-space:nowrap;">{{ tx.currency }} {{ tx.amount }}</td>
   <td>
     {% if tx.is_verified %}
       <span class="badge badge-verified">Verified</span>

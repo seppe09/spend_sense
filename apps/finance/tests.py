@@ -932,6 +932,53 @@ class SpendSenseEndToEndTests(TestCase):
         self.assertEqual(tx.transaction_date, date(2026, 11, 28))
         self.assertEqual(tx.description, "Corrected Lunch")
 
+    def test_multi_currency_tracking_and_aggregation(self):
+        from apps.finance.agent_tools import get_budget_status, get_monthly_trend
+
+        today = timezone.localdate()
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="US Dinner",
+            amount=Decimal("50.00"),
+            currency="USD",
+            transaction_date=today,
+        )
+        Transaction.objects.create(
+            user=self.alice,
+            category=self.cat_dining,
+            description="Paris Cafe",
+            amount=Decimal("30.00"),
+            currency="EUR",
+            transaction_date=today,
+        )
+        by_cat = get_spending_by_category(self.alice, today.isoformat(), today.isoformat())
+        self.assertEqual(
+            {(r["category"], r["currency"]): r["total_spent"] for r in by_cat},
+            {("Dining", "USD"): "50.00", ("Dining", "EUR"): "30.00"},
+        )
+        trend = get_monthly_trend(self.alice, months=1)
+        self.assertEqual(
+            {(r["month"], r["currency"]): r["total_spent"] for r in trend},
+            {
+                (today.strftime("%Y-%m"), "USD"): "50.00",
+                (today.strftime("%Y-%m"), "EUR"): "30.00",
+            },
+        )
+        budget = {
+            r["category"]: r
+            for r in get_budget_status(self.alice, year=today.year, month=today.month)
+        }
+        self.assertEqual(budget["Dining"]["currency"], "USD")
+        self.assertEqual(budget["Dining"]["spent"], "50.00")
+        self.assertEqual(budget["Dining"]["other_currencies_excluded"], {"EUR": "30.00"})
+
+        self.client.force_login(self.alice)
+        resp = self.client.get(reverse("finance:transaction_list"))
+        self.assertContains(resp, "EUR 30.00")
+        self.assertContains(resp, "USD 50.00")
+
+
 
 
 

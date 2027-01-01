@@ -56,13 +56,14 @@ def get_spending_by_category(
         qs = qs.filter(transaction_date__lte=end)
 
     rows = (
-        qs.values("category__name")
+        qs.values("category__name", "currency")
         .annotate(total_spent=Sum("amount"), transaction_count=Count("id"))
-        .order_by("-total_spent")
+        .order_by("currency", "-total_spent")
     )
     return [
         {
             "category": row["category__name"] or "Uncategorized",
+            "currency": row["currency"],
             "total_spent": str(
                 (row["total_spent"] or Decimal("0.00")).quantize(Decimal("0.01"))
             ),
@@ -95,13 +96,14 @@ def get_monthly_trend(
 
     rows = (
         qs.annotate(month=TruncMonth("transaction_date"))
-        .values("month")
+        .values("month", "currency")
         .annotate(total_spent=Sum("amount"), transaction_count=Count("id"))
-        .order_by("month")
+        .order_by("month", "currency")
     )
     return [
         {
             "month": row["month"].strftime("%Y-%m"),
+            "currency": row["currency"],
             "total_spent": str(
                 (row["total_spent"] or Decimal("0.00")).quantize(Decimal("0.01"))
             ),
@@ -138,6 +140,7 @@ def get_largest_expenses(
             "date": tx.transaction_date.isoformat(),
             "description": tx.description,
             "amount": str(tx.amount.quantize(Decimal("0.01"))),
+            "currency": tx.currency,
             "category": tx.category.name if tx.category else "Uncategorized",
         }
         for tx in txs
@@ -149,7 +152,7 @@ def get_budget_status(
     year: int | None = None,
     month: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Compare actual monthly spending against each category's monthly budget."""
+    """Compare actual monthly spending (in default currency) against each category's monthly budget."""
     today = timezone.localdate()
     target_year = _coerce_int(year, default=today.year, name="year")
     target_month = _coerce_int(month, default=today.month, name="month")
@@ -159,6 +162,7 @@ def get_budget_status(
         raise ValueError(f"Invalid month: {target_month}. Must be between 1 and 12.")
 
     start, end = _month_bounds(target_year, target_month)
+    default_currency = (getattr(user, "default_currency", "USD") or "USD").upper()[:3]
 
     spent_rows = (
         Transaction.objects.filter(
@@ -166,13 +170,18 @@ def get_budget_status(
             transaction_date__gte=start,
             transaction_date__lte=end,
         )
-        .values("category_id")
+        .values("category_id", "currency")
         .annotate(total_spent=Sum("amount"))
     )
-    spent_by_cat_id = {
-        row["category_id"]: (row["total_spent"] or Decimal("0.00"))
-        for row in spent_rows
-    }
+    spent_by_cat_id: dict[int | None, Decimal] = {}
+    other_currency_by_cat_id: dict[int | None, dict[str, str]] = {}
+    for row in spent_rows:
+        amount = (row["total_spent"] or Decimal("0.00")).quantize(Decimal("0.01"))
+        cat_id = row["category_id"]
+        if row["currency"] == default_currency:
+            spent_by_cat_id[cat_id] = amount
+        else:
+            other_currency_by_cat_id.setdefault(cat_id, {})[row["currency"]] = str(amount)
 
     results: list[dict[str, Any]] = []
     for cat in Category.objects.filter(user=user).order_by("name"):
@@ -190,33 +199,37 @@ def get_budget_status(
             if budget is not None and budget > 0
             else None
         )
-        results.append(
-            {
-                "category": cat.name,
-                "month": f"{target_year:04d}-{target_month:02d}",
-                "spent": str(spent),
-                "monthly_budget": str(budget) if budget is not None else None,
-                "remaining": str(remaining) if remaining is not None else None,
-                "percent_used": pct_used,
-                "over_budget": remaining is not None and remaining < 0,
-            }
-        )
+        entry: dict[str, Any] = {
+            "category": cat.name,
+            "month": f"{target_year:04d}-{target_month:02d}",
+            "currency": default_currency,
+            "spent": str(spent),
+            "monthly_budget": str(budget) if budget is not None else None,
+            "remaining": str(remaining) if remaining is not None else None,
+            "percent_used": pct_used,
+            "over_budget": remaining is not None and remaining < 0,
+        }
+        if cat.id in other_currency_by_cat_id:
+            entry["other_currencies_excluded"] = other_currency_by_cat_id[cat.id]
+        results.append(entry)
 
     uncategorized_spent = spent_by_cat_id.get(None, Decimal("0.00")).quantize(
         Decimal("0.01")
     )
-    if uncategorized_spent > 0:
-        results.append(
-            {
-                "category": "Uncategorized",
-                "month": f"{target_year:04d}-{target_month:02d}",
-                "spent": str(uncategorized_spent),
-                "monthly_budget": None,
-                "remaining": None,
-                "percent_used": None,
-                "over_budget": False,
-            }
-        )
+    if uncategorized_spent > 0 or None in other_currency_by_cat_id:
+        uncat_entry: dict[str, Any] = {
+            "category": "Uncategorized",
+            "month": f"{target_year:04d}-{target_month:02d}",
+            "currency": default_currency,
+            "spent": str(uncategorized_spent),
+            "monthly_budget": None,
+            "remaining": None,
+            "percent_used": None,
+            "over_budget": False,
+        }
+        if None in other_currency_by_cat_id:
+            uncat_entry["other_currencies_excluded"] = other_currency_by_cat_id[None]
+        results.append(uncat_entry)
 
     return results
 
